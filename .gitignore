@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.walter/
+examples/demo-repo/
+.superpowers/
+.claude/
+*.log

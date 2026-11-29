@@ -1,0 +1,19 @@
+{
+  "name": "walter-butler",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "bin": { "walter": "dist/src/cli.js" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "postbuild": "chmod +x dist/src/cli.js",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test dist/test",
+    "walter": "node dist/src/cli.js"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "@types/node": "^22.0.0"
+  }
+}
