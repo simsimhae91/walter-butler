@@ -115,9 +115,7 @@ export function statusLabel(state: GoalState, scope?: 'milestone' | 'final' | 'b
 }
 
 /** §12.3 REPORT.md. */
-export function renderReport(
-  state: GoalState, lines: EventLine[], scope: 'milestone' | 'final' | 'blocked', profileAdded: ProfileAddition[] = [], branchCommits: number | null = null,
-): string {
+export function renderReport(state: GoalState, lines: EventLine[], scope: 'milestone' | 'final' | 'blocked', branchCommits: number | null = null): string {
   const title = state.brief?.goal ?? state.request;
   const total = state.plan?.milestones.length ?? 0;
   const lastGate = state.completed.at(-1)?.gate ?? null;
@@ -162,7 +160,7 @@ export function renderReport(
   if (state.retro) {
     parts.push(`## 회고\n${list([
       ...state.retro.lessons.map((l) => `교훈: ${l}`),
-      ...profileAdded.map((a) => `프로파일 추가(${SECTION_HEADINGS[a.section]}): ${a.text}`),
+      ...state.retro.profileAdditions.map((a) => `프로파일 반영(${SECTION_HEADINGS[a.section]}): ${a.text}`),
     ])}`);
   }
   return parts.join('\n\n') + '\n';
@@ -174,7 +172,7 @@ export function renderRetroMd(state: GoalState, added: ProfileAddition[]): strin
     `# 회고 — ${state.brief?.goal ?? state.request} (${state.goalId})`,
     `## 교훈\n${list(retro?.lessons ?? [])}`,
     `## 다음 판 메모\n${list(retro?.nextTimeNotes ?? [])}`,
-    `## 프로파일에 추가한 줄\n${list(added.map((a) => `${SECTION_HEADINGS[a.section]}: ${a.text} — 근거: ${a.evidence}`))}`,
+    `## 프로파일에 반영된 줄\n${list((retro?.profileAdditions ?? []).map((a) => `${SECTION_HEADINGS[a.section]}: ${a.text} — 근거: ${a.evidence}${added.some((b) => b.text === a.text) ? ' (이번에 추가)' : ''}`))}`,
     `## 주인 피드백\n${list(state.ownerFeedback)}`,
   ].join('\n\n') + '\n';
 }
@@ -192,6 +190,7 @@ export function renderStatus(state: GoalState, lines: EventLine[], now: Date): s
   const open = [...(state.pendingQuestion ? [state.pendingQuestion] : []), ...state.questionQueue];
   return [
     `목표  ${state.goalId} · ${state.brief?.goal ?? state.request}`,
+    ...(state.dryRun ? ['참고  dry-run 목표입니다. 수행원을 띄우지 않았습니다(단계 표시는 "띄우려던 자리"입니다).'] : []),
     `단계  ${state.phase}${milestone ? ` · ${milestone.id} "${milestone.title}" (${Math.min(state.milestoneIndex + 1, total)}/${total}) · 수행원 ${milestone.worker} · 시도 ${state.attempt}` : ''}`,
     ...(state.blockedReason ? [`사유  ${state.blockedReason}`] : []),
     `진행  완료한 마일스톤 ${state.completed.length}/${total}`,

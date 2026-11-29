@@ -143,7 +143,7 @@ export class Effects {
       case 'writeReport': {
         const lines = this.deps.store.readEvents(state.goalId).lines;
         const commitCount = state.branch ? branchCommitCount(state.repoPath, state.branch) : null;
-        this.deps.store.writeGoalFile(state.goalId, 'REPORT.md', renderReport(state, lines, effect.scope, this.profileAdded, commitCount));
+        this.deps.store.writeGoalFile(state.goalId, 'REPORT.md', renderReport(state, lines, effect.scope, commitCount));
         return [];
       }
       case 'updateProfile': {
@@ -240,7 +240,7 @@ export class Effects {
     const runId = state.currentRun?.runId ?? effect.runId;
     if (!milestone || !runId) throw new Error(`startWorker: 마일스톤 ${effect.milestoneId} 또는 실행 id가 상태에 없습니다`);
     if (this.dryRun) {
-      this.deps.out(`${tag('dry-run')}여기서 멈춥니다. 다음에 할 일: ${milestone.id} "${milestone.title}" → 수행원 ${milestone.worker}`);
+      this.dryRunSummary(state, milestone);
       this.halted = 0;
       return [];
     }
@@ -268,6 +268,26 @@ export class Effects {
     } catch (err) {
       return fail((err as Error).message);
     }
+  }
+
+  /** dry-run: 수행원을 띄우는 대신, 지금까지 집사들이 정한 것을 보여 주고 멈춘다. */
+  private dryRunSummary(state: GoalState, next: Milestone): void {
+    const out = (line: string): void => this.deps.out(`${tag('dry-run')}${line}`);
+    const brief = state.brief;
+    out(`브리프 — ${brief?.goal ?? state.request}`);
+    for (const c of brief?.doneCriteria ?? []) out(`  ${c.id} ${c.statement} (확인: ${c.howToCheck})`);
+    for (const assumption of brief?.assumptions ?? []) out(`  가정: ${assumption}`);
+    out('계획');
+    for (const m of state.plan?.milestones ?? []) out(`  ${m.id} ${m.title} → ${m.worker} (상한 ${m.maxMinutes}분) · 완료 조건 ${m.doneWhen.length}개`);
+    for (const change of state.plan?.changes ?? []) out(`  중재로 덧붙은 지시: ${change}`);
+    // 중재 판정은 착수하면서 상태에서 비워지므로 이벤트 로그에서 찾는다
+    const rulings = this.deps.store.readEvents(state.goalId).lines
+      .map((line) => line.event)
+      .flatMap((event) => (event.type === 'BUTLER_REPORTED' && event.payload.role === 'arbiter' ? [event.payload.report.ruling] : []));
+    out(`착수 전 검증 — 레드팀 ${state.preRedteam?.verdict ?? 'unknown'}${rulings.length > 0 ? ` → 중재 ${rulings.join(' → ')}` : ''}`);
+    out('부르지 않은 집사: 3 monitor · 6 gate · 7 retro (수행원이 돌아야 일합니다)');
+    out(`여기서 멈춥니다. 수행원을 띄우지 않았습니다. 다음에 할 일이었던 것: ${next.id} "${next.title}" → ${next.worker}`);
+    out(`자세히: ${this.deps.store.goalFile(state.goalId, 'brief.md')} · ${this.deps.store.goalFile(state.goalId, 'plan.md')}`);
   }
 
   /** 수행원의 새 이벤트를 읽어 집계한다. WORKER_PROGRESS 이벤트의 재료. */

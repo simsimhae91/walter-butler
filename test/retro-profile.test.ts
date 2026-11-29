@@ -69,7 +69,12 @@ test('retro --feedback: 주인 피드백이 프로파일의 ## 금지에 한 줄
     // 회고 기록과 리포트에도 남는다
     const retroMd = fs.readFileSync(path.join(h.goalDir(once.state), 'retro.md'), 'utf8');
     assert.match(retroMd, /## 주인 피드백\n- 이건 빼줘: 콘솔 로그/);
-    assert.match(fs.readFileSync(once.state.reportPath, 'utf8'), /— DONE/);
+    const report = fs.readFileSync(once.state.reportPath, 'utf8');
+    assert.match(report, /— DONE/);
+    assert.match(report, /## 회고\n- 교훈: 검증 명령의 출력을 보고에 남기게 하니 문지기가 한 번에 판정했다/, '피드백 회고가 앞선 회고의 교훈을 지우지 않는다');
+    assert.match(report, /프로파일 반영\(## 금지\): 콘솔 로그를 남기지 않는다\./);
+    assert.equal(once.state.retro?.profileAdditions.length, 1);
+    assert.equal(twice.state.retro?.profileAdditions.length, 1, '같은 제안이 쌓이지 않는다');
 
     // 다음 목표의 1번 집사 프롬프트에 갱신된 프로파일 전문이 들어 있다
     const second = await h.orch.start('할 일에 마감일을 붙여줘', START);

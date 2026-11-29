@@ -486,11 +486,20 @@ function gate(state: GoalState, event: WalterEvent): ReduceResult {
 
 function retro(state: GoalState, event: WalterEvent): ReduceResult {
   if (event.type === 'OWNER_RESUME') return enter(state, 'RETRO');
-  const retroReport = report(state, event, 'retro');
+  const latest = report(state, event, 'retro');
+  // 피드백으로 다시 돈 회고는 앞선 회고의 교훈·메모를 지우지 않고 보탠다
+  const merge = (before: string[], after: string[]): string[] => [...before, ...after.filter((item) => !before.includes(item))];
+  const retroReport = state.retro
+    ? {
+      profileAdditions: [...state.retro.profileAdditions, ...latest.profileAdditions.filter((a) => !state.retro?.profileAdditions.some((b) => b.text === a.text))],
+      lessons: merge(state.retro.lessons, latest.lessons),
+      nextTimeNotes: merge(state.retro.nextTimeNotes, latest.nextTimeNotes),
+    }
+    : latest;
   return {
     state: { ...state, phase: 'DONE', retro: retroReport },
     effects: [
-      { kind: 'updateProfile', additions: retroReport.profileAdditions },
+      { kind: 'updateProfile', additions: latest.profileAdditions },
       { kind: 'writeReport', scope: 'final' },
       { kind: 'finish', code: 0 },
     ],
