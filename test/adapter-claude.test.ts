@@ -14,7 +14,7 @@ import { isAlive } from '../src/util/proc.js';
 import { RealClock } from '../src/util/time.js';
 import { argvLog, created, ctxFor, fakeBin, feed, fixturesRoot, gitRepo, orderFor, rm, sh, tmpDir, until } from './helpers/tmp.js';
 
-function setup(childEnv: Record<string, string> = {}, extraArgs: string[] = []) {
+function setup(childEnv: Record<string, string> = {}, extraArgs: string[] = [], graceMs = 3000) {
   const root = tmpDir();
   const repo = gitRepo(root);
   const runDir = path.join(root, 'runs', 'r0001-m1-work');
@@ -23,7 +23,7 @@ function setup(childEnv: Record<string, string> = {}, extraArgs: string[] = []) 
     config: { bin: fakeBin('fake-claude.mjs'), extraArgs },
     env: { PATH: process.env.PATH ?? '' },
     childEnv: { WALTER_ARGV_LOG: log, ...childEnv },
-    progressMs: 40, graceMs: 300,
+    progressMs: 40, graceMs, // 부하가 커도 SIGTERM만으로 끝날 시간을 준다
   });
   return { root, repo, runDir, log, adapter };
 }
@@ -126,7 +126,7 @@ test('claude 어댑터: stop은 SIGTERM을 보내고 3초 안에 끝나며 abort
 });
 
 test('claude 어댑터: SIGTERM을 무시하면 유예 뒤 SIGKILL까지 가고 프로세스가 남지 않는다', async () => {
-  const s = setup({ FAKE_IGNORE_TERM: '1' });
+  const s = setup({ FAKE_IGNORE_TERM: '1' }, [], 300);
   try {
     const handle = await s.adapter.start(orderFor(s.repo, s.runDir)) as CliWorkerHandle;
     await until(() => handle.events(0).some((e) => e.kind === 'text' && e.text.includes('mystery')));
@@ -182,7 +182,7 @@ test('claude 어댑터: 다시 띄우기에 실패한 steer는 정상 종료로 
     const bin = path.join(s.root, 'claude-copy.mjs');
     fs.copyFileSync(fakeBin('fake-claude.mjs'), bin);
     fs.chmodSync(bin, 0o755);
-    const adapter = new ClaudeAdapter({ config: { bin, extraArgs: [] }, env: { PATH: process.env.PATH ?? '' }, childEnv: { FAKE_HANG: '1' }, progressMs: 40, graceMs: 300 });
+    const adapter = new ClaudeAdapter({ config: { bin, extraArgs: [] }, env: { PATH: process.env.PATH ?? '' }, childEnv: { FAKE_HANG: '1' }, progressMs: 40, graceMs: 3000 });
     const handle = await adapter.start(orderFor(s.repo, s.runDir)) as CliWorkerHandle;
     await until(() => handle.sessionId !== null);
     fs.rmSync(bin);

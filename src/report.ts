@@ -143,6 +143,9 @@ export function renderReport(state: GoalState, lines: EventLine[], scope: 'miles
   const asks = [...(state.pendingQuestion ? [state.pendingQuestion] : []), ...state.questionQueue]
     .map((q) => `질문 카드 ${q.id} 참조 — ${q.question} (walter approve ${q.id} --choose N)`);
   if (state.phase === 'BLOCKED') asks.push('이어 가려면 `walter resume`, 그만두려면 그대로 둡니다.');
+  if (scope === 'final' && state.branch) {
+    asks.push(`작업 브랜치를 받을지: \`git -C ${state.repoPath} merge ${state.branch}\` (받지 않으려면 그대로 둡니다. walter는 병합·push를 하지 않습니다)`);
+  }
 
   const parts = [
     `# ${title} — ${statusLabel(state, scope)}`,

@@ -17,7 +17,7 @@ function setup(extraArgs: string[], childEnv: Record<string, string> = {}) {
     config: { bin: fakeBin('fake-codex.mjs'), extraArgs },
     env: { PATH: process.env.PATH ?? '' },
     childEnv: { WALTER_ARGV_LOG: log, ...childEnv },
-    progressMs: 40, graceMs: 300,
+    progressMs: 40, graceMs: 3000,
   });
   return { root, repo, runDir, log, adapter };
 }

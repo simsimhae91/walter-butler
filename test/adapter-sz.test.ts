@@ -16,7 +16,7 @@ function setup(childEnv: Record<string, string> = {}, enabled = true) {
     config: { bin: null, extraArgs: [], enabled },
     env: { PATH: process.env.PATH ?? '', WALTER_SZ_BIN: fakeBin('fake-claude.mjs') },
     childEnv: { WALTER_ARGV_LOG: log, FAKE_SZ: '1', ...childEnv },
-    repoPath: repo, progressMs: 40, observeMs: 40, graceMs: 300,
+    repoPath: repo, progressMs: 40, observeMs: 40, graceMs: 3000,
   });
   return { root, repo, runDir, log, adapter };
 }

@@ -30,6 +30,8 @@ test('e2e 정상 완주: 질문 없음 → 마일스톤 2개 → 게이트 2회 
     assert.match(report, /runs\/r\d{4}-m1-work\/result\.json/);
     assert.match(report, /runs\/r\d{4}-m2-work\/result\.json/);
     assert.match(report, /## 회고/);
+    // 끝났으면 주인이 할 일은 하나: 작업 브랜치를 받을지. 그 명령까지 적혀 있다
+    assert.match(report, new RegExp(`## 주인이 정할 것\\n- 작업 브랜치를 받을지: \`git -C .* merge ${state.branch}\``));
 
     // events.jsonl에 startWorker 2회, retro 호출 1회
     const effects = h.events(state).flatMap((line) => line.effects ?? []);

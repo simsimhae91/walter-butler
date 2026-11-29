@@ -6,7 +6,7 @@ UI는 없다. `walter` CLI 하나이고, 모든 상태는 `.walter/` 아래 파�
 
 - 로컬 전용. 외부로 메시지를 보내거나 배포·결제하지 않는다. 요청에 그런 일이 들어 있으면 브리프에 "주인 확인 없이 실행 금지"로 적고, 실행은 주인이 한다.
 - 런타임 의존성 0개(Node 내장 모듈만). devDependency는 `typescript`, `@types/node` 둘.
-- 지금 검증된 범위는 [검증 범위와 한계](#검증-범위와-한계)에 적었다. **실제 수행원으로는 아직 한 번도 돌려 보지 않았다.**
+- 실제 `claude` 집사 + 실제 `claude` 수행원으로 작은 목표를 끝까지 돌려 확인했다([examples/real-run.md](examples/real-run.md)). `codex`·`sz`는 아직 실제로 돌려 보지 않았다 — [검증 범위와 한계](#검증-범위와-한계).
 
 ## 설치
 
@@ -37,7 +37,7 @@ walter status --repo ./examples/demo-repo
 실제 실행 로그(`WALTER_MOCK_DELAY_MS=400`, 관찰 주기 0.3초):
 
 ```
-[init]       goal g-20261129-1833-768a · worktree .walter/worktrees/g-20261129-1833-768a · branch walter/g-20261129-1833-768a
+[init]       goal g-20261129-2033-2d95 · worktree .walter/worktrees/g-20261129-2033-2d95 · branch walter/g-20261129-2033-2d95
 [1 intent]   완료 기준 2개, 가정 2개, 질문 0개
 [2 strategy] m1 mock / m2 mock
 [4 redteam]  pre WARN (f1: c2는 테스트가 0개여도 통과로 보일 수 있다)
@@ -50,7 +50,7 @@ walter status --repo ./examples/demo-repo
 [3 monitor]  KEEP (커밋과 로그가 이어지고 있고 브리프 범위 안이다)
 [4 redteam]  post PASS
 [6 gate]     PASS · m1.d1 m1.d2 확인
-[m2]         착수 · 수행원 mock · 시도 1 · r0021-m2-work
+[m2]         착수 · 수행원 mock · 시도 1 · r0022-m2-work
 [m2]         RUNNING 00:00 · commits 0 · files 0
 [m2]         RUNNING 00:00 · commits 0 · files 1
 [m2]         RUNNING 00:00 · commits 0 · files 2
@@ -60,7 +60,7 @@ walter status --repo ./examples/demo-repo
 [4 redteam]  post PASS
 [6 gate]     PASS · m2.d1 m2.d2 c1 c2 확인
 [7 retro]    프로파일 0줄 추가 · 교훈 1개
-[done]       00:00 · <repo>/.walter/goals/g-20261129-1833-768a/REPORT.md
+[done]       00:00 · <repo>/.walter/goals/g-20261129-2033-2d95/REPORT.md
 ```
 
 ## 실제 수행원으로 쓰기
@@ -80,10 +80,14 @@ walter run "<요청문>"   # 기본 후보: sz, claude, codex 중 쓸 수 있는
 
   | 대상 | 기본 `extraArgs` (`--help`에 있을 때만) | 뜻 |
   |---|---|---|
-  | 수행원 `claude`, `sz` | `--permission-mode acceptEdits` | 작업 폴더 안 파일 수정 허용. 셸 명령(테스트 실행·커밋)은 Claude Code 권한 설정을 따른다 |
-  | 수행원 `codex` | `--json --sandbox workspace-write` | 작업 폴더 안 쓰기 허용 |
-  | 집사 두뇌 `claude` | `--tools ""` | 도구 없이 읽고 판단만 |
-  | 집사 두뇌 `codex` | `--sandbox read-only` | 읽고 판단만 |
+  | 수행원 `claude`, `sz` | `--permission-mode auto` | Claude Code의 자동 승인 모드. 테스트 실행·커밋까지 스스로 하고, 위험한 동작은 Claude Code가 막는다 |
+  | 수행원 `codex` | `--json --sandbox workspace-write --skip-git-repo-check` | 작업 폴더 안 쓰기 허용 |
+  | 집사 두뇌 `claude` | `--tools "" --strict-mcp-config --disable-slash-commands --setting-sources project,local --no-session-persistence` + `--system-prompt` | 도구·MCP·스킬·개인 설정 없이 읽고 판단만. 세션 기록도 남기지 않는다 |
+  | 집사 두뇌 `codex` | `--sandbox read-only --skip-git-repo-check --ephemeral` | 읽고 판단만 |
+
+  수행원 권한을 `--permission-mode acceptEdits`로 낮추면 파일 수정만 되고 셸 명령은 승인 대기에 걸린다. 실제로 돌려 보니 그 상태로는 수행원이 테스트 실행도 커밋도 못 했다. 수행원이 권한에 막혀 아무것도 남기지 못하면, walter는 레드팀·재계획을 돌리지 않고 바로 질문 카드로 알린다.
+- **집사 호출은 가볍게, 수행원은 주인 환경 그대로.** 집사는 판단만 하므로 주인의 플러그인·MCP·스킬을 끌고 오지 않는다(실측: 호출당 맥락 약 12만 토큰 → 642토큰). 수행원은 주인의 Claude Code 환경 전체로 돈다.
+- **Claude Code 세션 안에서 실행해도 된다.** walter가 띄우는 CLI는 부모 세션의 변수(`CLAUDE_CODE_SESSION_ID` 등)를 물려받지 않는 새 세션이다.
 
 - **`sz`는 기본으로 꺼져 있다.** `/sz` 플러그인이 깔렸는지 CLI로 확인할 방법이 없어서다. `walter run --worker sz`로 지목하면 켜지고(설정에 남는다), 저장소에 `.sz/`가 있으면 켠 것으로 본다.
 - 집사 두뇌는 기본 `claude -p`다. `--backend codex` 또는 `.walter/config.json`의 `butler.backend`로 바꾼다.
@@ -120,7 +124,7 @@ INTAKE(1) → PLAN(2) → PRE_REDTEAM(4) ─PASS──────────�
 
 | 명령 | 하는 일 | 종료 코드 |
 |---|---|---|
-| `walter init [--repo path]` | `.walter/`와 `owner-profile.md` 골격, 설정 기본값 | 0 |
+| `walter init [--repo path]` | `.walter/`와 `owner-profile.md` 골격, 설정 기본값(이미 있으면 건드리지 않는다. 기본값을 다시 받으려면 `config.json`을 지우고 실행) | 0 |
 | `walter run <요청문> [--repo path] [--worker sz,claude,codex,mock] [--backend claude\|codex\|mock] [--dry-run] [--max-hours N] [--allow-dirty] [--attach 파일]...` | 새 목표를 만들어 끝까지 돈다. `--dry-run`은 계획과 착수 전 검증까지만 | 0 / 3 / 4 / 2 |
 | `walter resume [goalId]` | 멈춘 목표를 이어 간다(질문 답변 뒤, 중단 뒤, 프로세스가 죽은 뒤) | 0 / 3 / 4 / 2 |
 | `walter status [goalId] [--json]` | 단계, 마일스톤, 상한 사용량, 최근 이벤트 5건, 열린 질문. `--json`은 `GoalState` 그대로 | 0 |
@@ -138,12 +142,12 @@ INTAKE(1) → PLAN(2) → PRE_REDTEAM(4) ─PASS──────────�
 실행 중에 표준입력을 기다리지 않는다. 질문 카드 파일을 남기고 코드 3으로 끝난다.
 
 ```
-[init]       goal g-20261129-1833-71bf · worktree .walter/worktrees/g-20261129-1833-71bf · branch walter/g-20261129-1833-71bf
+[init]       goal g-20261129-2033-622d · worktree .walter/worktrees/g-20261129-2033-622d · branch walter/g-20261129-2033-622d
 [1 intent]   완료 기준 2개, 가정 2개, 질문 0개
 [2 strategy] m1 mock / m2 mock
 [4 redteam]  pre BLOCK (f1: c1을 검증할 실행 단계가 계획 어디에도 없다)
 [5 arbiter]  ASK_OWNER (근거: c1 검증 누락은 고치면 되지만, done 명령을 넣을지는 범위에 대한 주인의 판단이다.)
-── 주인님 결정이 필요합니다 (q-33109460) ────────────────────────────────
+── 주인님 결정이 필요합니다 (q-64217dc7) ────────────────────────────────
 무엇: 계획을 레드팀 지적대로 줄일까요?
 왜:   이 결정 없이는 1번 마일스톤의 범위를 정할 수 없습니다.
 근거: redteam f1 (브리프 c1을 검증할 단계가 없음) / redteam f2 (done은 요청에 없는 가정)
@@ -151,7 +155,7 @@ INTAKE(1) → PLAN(2) → PRE_REDTEAM(4) ─PASS──────────�
   1) 레드팀안 반영 — done 명령을 빼고 c1 검증을 넣습니다. 검증 가능해지고, 완료 처리 기능은 다음 판으로 미룹니다.
   2) 원안 유지 — 기능은 다 들어가지만 c1은 '확인 불가'로 남을 수 있습니다.
   3) 중단 — 지금까지의 산출물만 남기고 멈춥니다.
-다음: walter approve q-33109460 --choose 1
+다음: walter approve q-64217dc7 --choose 1
 $ echo $?
 3
 $ walter approve <questionId> --choose 1 --note "성능 측정은 빼고"
@@ -162,9 +166,9 @@ $ walter resume
 질문은 두 종류다.
 
 - **집사가 만든 질문**(1번의 브리프 질문, 5번의 `ASK_OWNER`): 답과 메모를 들고 그 집사를 다시 부른다. `--note`만으로도 답할 수 있다.
-- **엔진이 만든 질문**(상한 도달, 위험 신호, 잘린 로그): 선택지마다 갈 곳이 정해져 있어 `--choose`가 필요하다. "한 번 더"는 딱 1회의 여유만 준다.
+- **엔진이 만든 질문**(상한 도달, 위험 신호, 권한에 막힌 수행원, 잘린 로그): 선택지마다 갈 곳이 정해져 있어 `--choose`가 필요하다. "한 번 더"는 그 한 번의 실행이다. 또 상한에 걸리면 또 묻는다.
 
-상한: 관제 주기 4관찰, 정체 6관찰, 지시 3회, 중단 2회, 게이트 반려 3회, 시도 4회(마일스톤당), 재계획 2회, 전체 4시간. `.walter/config.json`의 `limits`로 바꾼다. 주인을 기다린 시간은 4시간에서 뺀다.
+상한: 관제 주기 4관찰(관찰 간격 15초), 정체 6관찰, 지시 3회, 중단 2회, 게이트 반려 3회, 시도 4회(마일스톤당), 재계획 2회, 전체 4시간. `.walter/config.json`의 `limits`로 바꾼다. 주인을 기다린 시간은 4시간에서 뺀다. 집사 호출 하나의 제한 시간은 `butler.timeoutMs`(기본 300초).
 
 ## `.walter/`
 
@@ -204,7 +208,7 @@ src/store.ts  src/report.ts  .walter/ 읽기·쓰기 / 주인이 읽는 글
 src/cli.ts                   walter 명령
 ```
 
-구현 중 내린 판단은 [DECISIONS.md](DECISIONS.md)에 이유·비용과 함께 적었다.
+구현 중 내린 판단은 [DECISIONS.md](DECISIONS.md)에 이유·비용과 함께 적었다. 코드 주석과 그 문서의 `§번호`는 이 MVP를 만들 때 쓴 구현 지시서(저장소에는 없다)의 절 번호다.
 
 ## 환경변수
 
@@ -218,7 +222,8 @@ src/cli.ts                   walter 명령
 ## 검증 범위와 한계
 
 - `npm test`: 오프라인 테스트 전부 통과. 수행원 어댑터는 가짜 CLI(`test/fixtures/bin/fake-*.mjs`)로 argv·NDJSON 파싱·`--resume` 재시작·SIGTERM→SIGKILL을 확인했다.
-- **실제 `claude`/`codex`/`sz` 수행원과 실제 집사 두뇌로는 돌려 보지 않았다.** `--help`로 플래그가 있는 것만 확인했다. 처음 돌릴 때는 작은 요청으로 `--dry-run`부터 해 보기를 권한다.
+- **실제로 돌려 본 것**: `claude`(Claude Code 2.1.332)를 집사 두뇌와 수행원으로 써서 작은 목표 하나를 `DONE`까지([examples/real-run.md](examples/real-run.md)). 레드팀 지적 → 문지기 반려 → 재작업 → 통과가 실제 모델로 일어났다. 권한에 막힌 수행원을 두고 5번 집사가 주인에게 묻는 장면도 실제로 나왔다.
+- **실제로 돌려 보지 않은 것**: `codex`·`sz` 수행원, `codex` 집사 두뇌(가짜 CLI 테스트와 `--help` 확인만), 3번 집사의 실제 관제 판단(STEER·ABORT·ESCALATE), 마일스톤 하나가 수십 분 걸리는 큰 목표. 처음 쓸 때는 작은 요청으로 `--dry-run`부터 해 보기를 권한다.
 - 엔진은 완료 기준의 검증 명령을 직접 실행하지 않는다(집사가 쓴 명령을 셸에서 돌리지 않기 위해서다). 문지기는 수행원이 남긴 로그·커밋·변경 파일로 판정하므로, 수행원이 출력을 지어내면 문자열 대조만으로는 못 잡는다.
 - 수행원은 한 번에 하나만 돈다. 계획의 `parallelGroup`은 자리만 있다.
 - 죽은 엔진이 남긴 수행원 프로세스는 `resume` 때 `ps`로 이 목표의 것인지 확인한 뒤에만 끝낸다. 확인하지 못하면 건드리지 않고 알린다.
