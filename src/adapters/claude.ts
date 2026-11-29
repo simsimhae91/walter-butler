@@ -1,6 +1,6 @@
 import type { AdapterProbe, WorkerAdapter, WorkerEvent, WorkerHandle, WorkerId, WorkerOrder } from '../types.js';
 import { isRecord, safeParse } from '../util/json.js';
-import { probeBin } from '../util/proc.js';
+import { freshSessionEnv, probeBin } from '../util/proc.js';
 import { CliWorkerHandle, clipText, type CliWorkerSpec, type ParsedLine } from './cliworker.js';
 import { binFor, type CliAdapterOptions } from './types.js';
 
@@ -25,6 +25,28 @@ export function parseClaudeLine(line: string, at: string): ParsedLine {
   if (obj.type === 'init' || (obj.type === 'system' && (obj.subtype === 'init' || obj.subtype === undefined))) {
     return { events: [{ kind: 'init', at, sessionId: sessionId ?? null }], ...(sessionId ? { sessionId } : {}) };
   }
+  // 아는 시스템 줄은 짧게 줄인다. 원문은 stdout.jsonl에 그대로 있고, 집사에게 주는 로그 꼬리를 소음으로 채우지 않는다.
+  if (obj.type === 'system') {
+    const str = (value: unknown): string => (typeof value === 'string' ? value : '');
+    switch (obj.subtype) {
+      case 'hook_started':
+        return { events: [] };
+      case 'hook_response':
+        if (obj.exit_code === 0 || obj.exit_code === undefined || obj.exit_code === null) return { events: [] };
+        return { events: [{ kind: 'text', at, text: `[hook] ${str(obj.hook_name) || 'hook'} 실패(exit ${String(obj.exit_code)}): ${clipText(str(obj.stderr) || str(obj.output), 200)}` }] };
+      case 'thinking_tokens':
+        return { events: [{ kind: 'text', at, text: '[thinking]' }] }; // 살아 있다는 신호(정체로 오해하지 않게 남긴다)
+      case 'permission_denied':
+        return { events: [{ kind: 'error', at, message: `[permission] ${str(obj.tool_name) || 'tool'} 실행이 승인되지 않음: ${clipText(str(obj.message) || str(obj.decision_reason), 200)}` }] };
+      default:
+        return raw();
+    }
+  }
+  if (obj.type === 'rate_limit_event') {
+    const info = isRecord(obj.rate_limit_info) ? obj.rate_limit_info : {};
+    const used = typeof info.utilization === 'number' ? ` ${Math.round(info.utilization * 100)}%` : '';
+    return { events: [{ kind: 'text', at, text: `[rate-limit] ${String(info.status ?? 'unknown')} ${String(info.rateLimitType ?? '')}${used}`.replace(/\s+/g, ' ').trim() }] };
+  }
   if (obj.type === 'assistant' || obj.type === 'user') {
     const message = isRecord(obj.message) ? obj.message : {};
     const content = Array.isArray(message.content) ? message.content : typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : [];
@@ -47,9 +69,17 @@ export function parseClaudeLine(line: string, at: string): ParsedLine {
     const result = typeof obj.result === 'string' ? obj.result : '';
     const failed = obj.is_error === true;
     const text = result || (typeof obj.subtype === 'string' ? `(결과 본문 없음: ${obj.subtype})` : '');
+    const denials = Array.isArray(obj.permission_denials)
+      ? obj.permission_denials.filter(isRecord).map((d) => {
+        const input = isRecord(d.tool_input) ? d.tool_input : {};
+        const what = typeof input.command === 'string' ? input.command : JSON.stringify(input);
+        return `${typeof d.tool_name === 'string' ? d.tool_name : 'tool'}: ${clipText(what, 200)}`;
+      })
+      : [];
     return {
       events: [failed ? { kind: 'error', at, message: clipText(text || '수행원이 오류로 끝남') } : { kind: 'text', at, text: clipText(text) }],
       finalMessage: text,
+      ...(denials.length > 0 ? { denials } : {}),
       ...(sessionId ? { sessionId } : {}),
     };
   }
@@ -71,7 +101,7 @@ export class ClaudeAdapter implements WorkerAdapter {
   }
 
   protected env(): NodeJS.ProcessEnv {
-    return { ...(this.opts.env ?? process.env), ...(this.opts.childEnv ?? {}) };
+    return { ...freshSessionEnv(this.opts.env ?? process.env), ...(this.opts.childEnv ?? {}) };
   }
 
   async probe(): Promise<AdapterProbe> {

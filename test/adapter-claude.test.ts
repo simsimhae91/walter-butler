@@ -226,6 +226,24 @@ test('claude 어댑터: 비정상 종료는 실패로 숨기지 않고 exitCode�
   }
 });
 
+test('stream-json 파서: 훅·생각 토큰 같은 시스템 줄은 로그를 채우지 않고, 권한 거부는 따로 모은다', () => {
+  const line = (obj: unknown) => parseClaudeLine(JSON.stringify(obj), 't');
+  assert.deepEqual(line({ type: 'system', subtype: 'hook_started', hook_name: 'SessionStart:startup' }).events, []);
+  assert.deepEqual(line({ type: 'system', subtype: 'hook_response', hook_name: 'SessionStart:startup', exit_code: 0, output: 'x'.repeat(5000) }).events, []);
+  assert.deepEqual(line({ type: 'system', subtype: 'hook_response', hook_name: 'SessionStart:startup', exit_code: 1, stderr: 'EPERM: mkdir' }).events,
+    [{ kind: 'text', at: 't', text: '[hook] SessionStart:startup 실패(exit 1): EPERM: mkdir' }]);
+  assert.deepEqual(line({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 2 }).events, [{ kind: 'text', at: 't', text: '[thinking]' }]);
+  assert.deepEqual(line({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.82 } }).events,
+    [{ kind: 'text', at: 't', text: '[rate-limit] allowed_warning seven_day 82%' }]);
+  const denied = line({ type: 'system', subtype: 'permission_denied', tool_name: 'Bash', message: 'This command requires approval' });
+  assert.deepEqual(denied.events, [{ kind: 'error', at: 't', message: '[permission] Bash 실행이 승인되지 않음: This command requires approval' }]);
+  const result = line({ type: 'result', is_error: false, result: '검증과 커밋은 하지 못했습니다', permission_denials: [
+    { tool_name: 'Bash', tool_input: { command: 'node --test' } }, { tool_name: 'Bash', tool_input: { command: 'git commit -m x' } },
+  ] });
+  assert.deepEqual(result.denials, ['Bash: node --test', 'Bash: git commit -m x']);
+  assert.ok(line({ type: 'system', subtype: 'something_new', detail: 1 }).events[0]?.kind === 'text', '모르는 시스템 줄은 여전히 text로 남긴다');
+});
+
 test('stream-json 파서: result의 is_error는 error 이벤트, 깨진 줄은 text', () => {
   const failed = parseClaudeLine(JSON.stringify({ type: 'result', is_error: true, result: '권한이 없어 중단' }), 't');
   assert.deepEqual(failed.events, [{ kind: 'error', at: 't', message: '권한이 없어 중단' }]);
@@ -289,7 +307,10 @@ test('walter init·doctor: --help에 실제로 있는 플래그만 기본값으�
   try {
     const env = { PATH: process.env.PATH ?? '', WALTER_CLAUDE_BIN: fakeBin('fake-claude.mjs'), WALTER_CODEX_BIN: path.join(root, 'no-codex'), WALTER_SZ_BIN: fakeBin('fake-claude.mjs') };
     const detected = await detectConfig(DEFAULT_CONFIG, env, ['claude', 'codex', 'butler']);
-    assert.deepEqual(detected.config.adapters.claude.extraArgs, ['--permission-mode', 'acceptEdits']);
+    // 헤드리스 수행원이 테스트 실행·커밋까지 하려면 auto 모드가 필요하다(acceptEdits로는 셸 명령이 전부 승인 대기에 걸린다)
+    assert.deepEqual(detected.config.adapters.claude.extraArgs, ['--permission-mode', 'auto']);
+    const older = await detectConfig(DEFAULT_CONFIG, { ...env, FAKE_HELP_NO_AUTO: '1' }, ['claude']);
+    assert.deepEqual(older.config.adapters.claude.extraArgs, ['--permission-mode', 'acceptEdits'], 'auto가 없는 CLI에서는 추측하지 않는다');
     assert.deepEqual(detected.config.adapters.codex.extraArgs, [], '설치 안 된 CLI의 플래그는 추측하지 않는다');
     assert.deepEqual(detected.config.butler.extraArgs, ['--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'project,local', '--no-session-persistence'],
       '집사 호출은 도구·MCP·스킬·개인 설정 없이, 세션 기록도 남기지 않는다');
@@ -304,7 +325,7 @@ test('walter init·doctor: --help에 실제로 있는 플래그만 기본값으�
     const io = { out: (line: string) => out.push(line), err: (line: string) => out.push(line), env, cwd: root };
     assert.equal(await main(['init', '--repo', 'proj'], io), 0);
     const config = JSON.parse(fs.readFileSync(path.join(root, 'proj', '.walter', 'config.json'), 'utf8'));
-    assert.deepEqual(config.adapters.claude.extraArgs, ['--permission-mode', 'acceptEdits']);
+    assert.deepEqual(config.adapters.claude.extraArgs, ['--permission-mode', 'auto']);
     assert.match(fs.readFileSync(path.join(root, 'proj', '.walter', 'owner-profile.md'), 'utf8'), /## 취향\n- 결과 보고는 결론부터, 근거는 그다음\./);
     assert.equal(await main(['init', '--repo', 'proj'], io), 0, '두 번 해도 기존 파일을 건드리지 않는다');
 
@@ -314,6 +335,30 @@ test('walter init·doctor: --help에 실제로 있는 플래그만 기본값으�
     assert.match(table, /수행원 claude\s+OK\s+9\.9\.9 \(fake-claude\)/);
     assert.match(table, /수행원 codex\s+\(없음\)/);
     assert.match(table, /수행원 mock\s+OK/);
+  } finally {
+    rm(root);
+  }
+});
+
+test('walter가 띄우는 CLI는 부모 Claude Code 세션의 변수를 물려받지 않는다(설정 폴더 같은 주인 환경은 그대로)', async () => {
+  const root = tmpDir();
+  try {
+    const repo = gitRepo(root);
+    const envLog = path.join(root, 'env.log');
+    // walter를 Claude Code 세션 안에서 실행한 상황을 흉내 낸다
+    const parent = {
+      PATH: process.env.PATH ?? '', WALTER_ENV_LOG: envLog,
+      CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_SESSION_ID: 'parent-session', CLAUDE_CODE_CHILD_SESSION: '1',
+      CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/x.sock', CLAUDE_CODE_MESSAGING_TOKEN: 't', CLAUDE_CODE_PLUGIN_DIRS: '/some/inline/plugin', CLAUDE_PID: '1',
+      CLAUDE_CONFIG_DIR: '/owner/profile', WALTER_KEEP_ME: 'yes',
+    };
+    const worker = new ClaudeAdapter({ config: { bin: fakeBin('fake-claude.mjs'), extraArgs: [] }, env: parent, progressMs: 40, graceMs: 300 });
+    await (await worker.start(orderFor(repo, path.join(root, 'runs', 'r1')))).waitDone();
+    const butler = new CliButlerRunner({ backend: 'claude', bin: fakeBin('fake-claude.mjs'), model: null, extraArgs: [], cwd: root, env: parent });
+    await butler.run({ role: 'intent', purpose: 'brief', systemPrompt: 's', userMessage: 'u', schemaName: 'TaskBrief', timeoutMs: 5000 });
+    const seen = fs.readFileSync(envLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string[]);
+    assert.equal(seen.length, 2);
+    for (const names of seen) assert.deepEqual(names, ['CLAUDE_CONFIG_DIR', 'WALTER_KEEP_ME'], '부모 세션 표식과 세션용 플러그인 경로는 빠지고, 주인의 설정 폴더는 남는다');
   } finally {
     rm(root);
   }

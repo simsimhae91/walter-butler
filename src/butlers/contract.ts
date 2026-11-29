@@ -8,7 +8,7 @@ import { isRecord } from '../util/json.js';
 
 // ── 집사에게 넘기는 맥락(엔진이 모아 프롬프트에 인라인한다) ──
 
-export interface WorkerStatus { id: WorkerId; probe: AdapterProbe }
+export interface WorkerStatus { id: WorkerId; probe: AdapterProbe; args?: string[] }
 
 /** 3번 집사가 보는 진행 관찰. */
 export interface RunObservation {
@@ -231,7 +231,10 @@ export function renderRepo(ctx: ButlerContext): string {
 }
 
 export function renderWorkers(workers: WorkerStatus[]): string {
-  return workers.map((w) => `- ${w.id}: ${w.probe.available ? `설치됨 (${w.probe.version ?? '버전 unknown'})` : `미설치 — ${w.probe.detail}`}`).join('\n');
+  return workers.map((w) => {
+    const flags = w.args && w.args.length > 0 ? ` · 실행 플래그: ${w.args.join(' ')}` : '';
+    return `- ${w.id}: ${w.probe.available ? `설치됨 (${w.probe.version ?? '버전 unknown'})${flags}` : `미설치 — ${w.probe.detail}`}`;
+  }).join('\n');
 }
 
 /** 이 마일스톤의 문지기가 확인할 기준 목록. 마지막 마일스톤에서는 브리프의 완료 기준이 더해진다. */

@@ -9,6 +9,7 @@ import type { Clock } from '../util/time.js';
 export interface MockStep {
   emit?: string;
   error?: string;
+  deny?: string;                  // 권한에 막힌 도구 호출을 흉내 낸다
   write?: { path: string; content: string };
   commit?: string;
   exit?: number;
@@ -45,6 +46,7 @@ export class MockHandle implements WorkerHandle {
   private readonly log: WorkerEvent[] = [];
   private readonly commits: string[] = [];
   private readonly files: string[] = [];
+  private readonly denials: string[] = [];
   private lastText = '';
   private finished = false;
   private readonly startedAt: number;
@@ -106,6 +108,10 @@ export class MockHandle implements WorkerHandle {
       this.push({ kind: 'text', at, text: this.lastText });
     }
     if (step.error !== undefined) this.push({ kind: 'error', at, message: fill(step.error, this.order) });
+    if (step.deny !== undefined) {
+      this.denials.push(step.deny);
+      this.push({ kind: 'error', at, message: `[permission] ${step.deny} 실행이 승인되지 않음` });
+    }
     if (step.write) {
       const relative = fill(step.write.path, this.order);
       const target = path.resolve(this.order.workdir, relative);
@@ -142,6 +148,7 @@ export class MockHandle implements WorkerHandle {
       exitCode: code, signal, durationMs: this.clock.now().getTime() - this.startedAt,
       commits: [...this.commits], filesTouched: [...this.files], finalMessage: this.lastText, aborted,
       logPath: path.join(this.order.runDir, 'stdout.jsonl'),
+      ...(this.denials.length > 0 ? { permissionDenials: [...this.denials] } : {}),
     };
     writeJson(path.join(this.order.runDir, 'result.json'), result);
     this.settle(result);

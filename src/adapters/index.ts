@@ -57,9 +57,13 @@ export async function detectConfig(base: WalterConfig, env: NodeJS.ProcessEnv, w
   for (const id of ['claude', 'sz'] as const) {
     if (!which.includes(id) || config.adapters[id].extraArgs.length > 0) continue;
     const text = await help(binFor(id, { env, config: config.adapters[id] }), ['--help']);
-    if (text.includes('--permission-mode') && text.includes('acceptEdits')) {
+    if (text.includes('--permission-mode') && /"auto"/.test(text)) {
+      // 실측: acceptEdits로는 헤드리스 수행원의 셸 명령(테스트 실행·커밋)이 전부 승인 대기에 걸려 아무것도 끝내지 못한다.
+      config.adapters[id].extraArgs = ['--permission-mode', 'auto'];
+      notes.push(`수행원 ${id}: --permission-mode auto (Claude Code의 자동 승인 모드: 테스트 실행·커밋까지 스스로 하고, 위험한 동작은 Claude Code가 막습니다)`);
+    } else if (text.includes('--permission-mode') && text.includes('acceptEdits')) {
       config.adapters[id].extraArgs = ['--permission-mode', 'acceptEdits'];
-      notes.push(`수행원 ${id}: --permission-mode acceptEdits (작업 폴더 안 파일 수정 허용. 셸 명령 권한은 Claude Code 설정을 따릅니다)`);
+      notes.push(`수행원 ${id}: --permission-mode acceptEdits (파일 수정만 허용. 셸 명령은 승인 대기에 걸려 수행원이 테스트·커밋을 못 할 수 있습니다)`);
     }
   }
   if (which.includes('codex') && config.adapters.codex.extraArgs.length === 0) {

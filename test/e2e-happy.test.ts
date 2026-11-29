@@ -69,6 +69,7 @@ test('모든 집사 호출에 주인 프로파일과 브리프가 인라인된�
     await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
     assert.match(h.runner.callsFor('intent')[0]?.userMessage ?? '', /결과 보고는 결론부터, 근거는 그다음\./);
     assert.match(h.runner.callsFor('intent')[0]?.userMessage ?? '', /mock: 설치됨/);
+    assert.match(h.runner.callsFor('arbiter')[0]?.userMessage ?? h.runner.callsFor('strategy')[0]?.userMessage ?? '', /## 쓸 수 있는 수행원/);
     assert.match(h.runner.callsFor('strategy')[0]?.userMessage ?? '', /c1: `node todo\.mjs add 우유`/);
     // 집사는 walter의 작업 방식과 저장소에 무엇이 있는지를 안다(모르면 "커밋하지 말 것" 같은 지시를 지어낸다)
     for (const role of ['intent', 'strategy', 'redteam', 'gate'] as const) {

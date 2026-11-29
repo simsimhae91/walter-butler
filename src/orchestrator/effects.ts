@@ -26,6 +26,7 @@ export interface EngineDeps {
   clock: Clock;
   out(line: string): void;
   butlerTimeoutMs: number;
+  workerArgs?(id: WorkerId): string[];   // 수행원 실행 플래그(집사에게 사실로 알려 준다)
 }
 
 const REASON_LABEL: Record<WorkerOrder['reason'], string> = { work: '착수', rework: '재작업', fix: '수정', retry: '재시도' };
@@ -116,7 +117,7 @@ export class Effects {
   async workers(state: GoalState): Promise<WorkerStatus[]> {
     if (!this.probes) {
       this.probes = [];
-      for (const id of state.workers) this.probes.push({ id, probe: await this.deps.adapterFor(id).probe() });
+      for (const id of state.workers) this.probes.push({ id, probe: await this.deps.adapterFor(id).probe(), args: this.deps.workerArgs?.(id) ?? [] });
     }
     return this.probes;
   }
@@ -306,7 +307,9 @@ export class Effects {
         files = event.filesTouched;
       } else {
         newLines += 1;
-        this.lines.push(renderWorkerEvent(event));
+        const line = renderWorkerEvent(event);
+        // 생각 중 신호는 진전으로는 세되, 로그에는 연달아 쌓지 않는다
+        if (!(line === '[thinking]' && this.lines.at(-1) === line)) this.lines.push(line);
       }
     }
     const newCommits = Math.max(0, commits - this.commits);

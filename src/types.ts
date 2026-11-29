@@ -35,7 +35,7 @@ export interface OwnerOption {
 
 export interface OwnerQuestion {
   id: string;            // 'q-<8자>'
-  kind: 'brief' | 'arbiter' | 'monitor' | 'gate' | 'budget' | 'recovery';
+  kind: 'brief' | 'arbiter' | 'monitor' | 'gate' | 'budget' | 'recovery' | 'permission';
   question: string;
   why: string;           // 이걸 정하지 않으면 무엇을 못 하는지
   options: OwnerOption[];
@@ -195,6 +195,7 @@ export interface WorkerResult {
   finalMessage: string;
   aborted: boolean;
   logPath: string;
+  permissionDenials?: string[];     // 추가: 승인 대기로 실행되지 못한 도구 호출(예: 'Bash: node --test')
 }
 
 export interface AdapterProbe {

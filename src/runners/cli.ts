@@ -1,5 +1,5 @@
 import { extractJsonObject, isRecord, safeParse } from '../util/json.js';
-import { capture } from '../util/proc.js';
+import { capture, freshSessionEnv } from '../util/proc.js';
 import { ButlerTransportError, type ButlerRequest, type ButlerResponse, type ButlerRunner } from './types.js';
 
 export interface CliButlerOptions {
@@ -47,7 +47,7 @@ export class CliButlerRunner implements ButlerRunner {
       ? ['-p', prompt, '--output-format', 'json', ...(flag ? [flag, req.systemPrompt] : []), ...modelArgs, ...extraArgs]
       : ['exec', prompt, ...modelArgs, ...extraArgs];
     const started = Date.now();
-    const out = await capture(bin, args, { cwd: this.opts.cwd, env: this.opts.env, timeoutMs: req.timeoutMs, maxBytes: 8 * 1024 * 1024 });
+    const out = await capture(bin, args, { cwd: this.opts.cwd, env: freshSessionEnv(this.opts.env), timeoutMs: req.timeoutMs, maxBytes: 8 * 1024 * 1024 });
     const who = `${req.role} 집사(${backend})`;
     if (out.error) throw new ButlerTransportError(`${who}: '${bin}' 실행 실패 — ${out.error}`);
     if (out.timedOut) throw new ButlerTransportError(`${who}: ${req.timeoutMs}ms 안에 응답하지 않음`);

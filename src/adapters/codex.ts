@@ -1,6 +1,6 @@
 import type { AdapterProbe, WorkerAdapter, WorkerEvent, WorkerHandle, WorkerOrder } from '../types.js';
 import { isRecord, safeParse } from '../util/json.js';
-import { probeBin } from '../util/proc.js';
+import { freshSessionEnv, probeBin } from '../util/proc.js';
 import { CliWorkerHandle, clipText, type ParsedLine } from './cliworker.js';
 import { binFor, type CliAdapterOptions } from './types.js';
 
@@ -84,7 +84,7 @@ export class CodexAdapter implements WorkerAdapter {
       worker: this.id,
       bin: this.bin(),
       order,
-      env: { ...(this.opts.env ?? process.env), ...(this.opts.childEnv ?? {}) },
+      env: { ...freshSessionEnv(this.opts.env ?? process.env), ...(this.opts.childEnv ?? {}) },
       progressMs: this.opts.progressMs ?? 5000,
       graceMs: this.opts.graceMs ?? 10000,
       firstArgs: this.args(order.prompt),

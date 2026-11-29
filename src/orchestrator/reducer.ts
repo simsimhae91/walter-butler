@@ -420,10 +420,26 @@ function running(state: GoalState, event: WalterEvent): ReduceResult {
       )], 'RUNNING', null, [stopWorker('owner')]);
     case 'WORKER_FINISHED':
       if (event.runId !== state.currentRun?.runId) return illegal(state, event, `지금 실행(${state.currentRun?.runId ?? '없음'})의 종료가 아님`);
-      return {
-        state: { ...state, phase: 'POST_REDTEAM', lastRun: state.currentRun, lastResult: event.result, currentRun: null, postRedteam: null },
-        effects: [butler('redteam', 'post')],
-      };
+    {
+      const finishedState: GoalState = { ...state, phase: 'POST_REDTEAM', lastRun: state.currentRun, lastResult: event.result, currentRun: null, postRedteam: null };
+      const denied = event.result.permissionDenials ?? [];
+      if (denied.length > 0 && !event.result.aborted && event.result.commits.length === 0) {
+        // 권한에 막혀 아무것도 남기지 못했다. 레드팀·재계획을 돌려 봐야 같은 자리에서 또 막힌다: 바로 주인에게 묻는다.
+        const example = milestone.worker === 'codex' ? '`--sandbox workspace-write`' : '`--permission-mode auto`';
+        return ask(finishedState, [engineQuestion(
+          'permission',
+          `${milestone.id} 수행원(${milestone.worker})이 권한에 막혀 명령 ${denied.length}개를 실행하지 못했고 커밋도 남기지 못했습니다. 어떻게 할까요?`,
+          '수행원의 권한을 어디까지 열지는 주인이 정합니다. walter는 권한 설정을 스스로 바꾸지 않습니다.',
+          [
+            ['권한을 고친 뒤 다시 맡긴다', `먼저 ${state.repoPath}/.walter/config.json의 adapters.${milestone.worker}.extraArgs를 고친 다음 고르세요(예: ${example}). 같은 마일스톤을 다시 맡깁니다.`, 'retry'],
+            ['막힌 채로 검증에 넘긴다', '레드팀과 문지기가 지금 결과를 봅니다. 검증·커밋이 빠져 있어 반려될 가능성이 큽니다.', 'resume'],
+            ['중단', '지금까지의 산출물만 남기고 멈춥니다.', 'stop'],
+          ],
+          denied.slice(0, 5),
+        )], 'POST_REDTEAM', null);
+      }
+      return { state: finishedState, effects: [butler('redteam', 'post')] };
+    }
     case 'WORKER_ERROR':
       return block(state, 'RUNNING', `수행원 ${event.worker}를 띄우지 못했습니다: ${event.detail}`);
     case 'LOG_TRUNCATED':

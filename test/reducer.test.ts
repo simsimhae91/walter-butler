@@ -3,7 +3,7 @@ import test from 'node:test';
 import { IllegalTransitionError, reduce } from '../src/orchestrator/reducer.js';
 import { intent } from '../src/butlers/index.js';
 import type { GoalState, OwnerQuestion, TaskBrief, WalterEvent } from '../src/types.js';
-import { at, created, ctxFor, feed, finished, fx, kinds, progress, reported, runningState } from './helpers/tmp.js';
+import { RESULT, at, created, ctxFor, feed, finished, fx, kinds, progress, reported, runningState } from './helpers/tmp.js';
 
 /** 1번 집사 검증기를 거친 '질문 있는 브리프'(선택지 id가 매겨진 상태). */
 const briefWithQuestion = (): TaskBrief => intent.validate(fx('brief-question'), ctxFor(reduce(null, created()).state, 'brief'));
@@ -265,4 +265,27 @@ test('집사 실패: 피드백 회고가 실패해도 끝난 목표는 DONE으�
   const retried = reduce(failed.state, { type: 'OWNER_FEEDBACK', at: at(200), text: '다시' });
   assert.equal(retried.state.blockedReason, null);
   assert.throws(() => reduce(state, { type: 'BUTLER_FAILED', at: at(100), role: 'retro', purpose: 'feedback', error: 'x' }), IllegalTransitionError);
+});
+
+test('수행원이 권한에 막혀 커밋도 못 남기고 끝났다면: 레드팀·재계획을 돌리기 전에 바로 주인에게 묻는다', () => {
+  const state = runningState();
+  const denied = { ...finished(state), result: { ...RESULT, commits: [], permissionDenials: ['Bash: node --test', 'Bash: git commit -m "test"'] } } as WalterEvent;
+  const asked = reduce(state, denied);
+  assert.equal(asked.state.phase, 'AWAITING_OWNER');
+  assert.equal(asked.state.pendingQuestion?.kind, 'permission');
+  assert.deepEqual(asked.effects.map((e) => e.kind), ['askOwner'], '집사를 부르지 않는다');
+  assert.deepEqual(asked.state.pendingQuestion?.evidence.slice(0, 2), ['Bash: node --test', 'Bash: git commit -m "test"']);
+  assert.match(asked.state.pendingQuestion?.options[0]?.consequence ?? '', /\.walter\/config\.json.*adapters\.mock\.extraArgs/);
+  assert.deepEqual(asked.state.pendingQuestion?.options.map((o) => o.action), ['retry', 'resume', 'stop']);
+  const id = asked.state.pendingQuestion?.id ?? '';
+  // 1) 권한을 고친 뒤 다시 맡긴다
+  const retry = reduce(asked.state, { type: 'OWNER_ANSWERED', at: at(60), questionId: id, choiceId: '1', note: null });
+  assert.deepEqual(retry.effects.map((e) => (e.kind === 'startWorker' ? e.reason : e.kind)), ['retry']);
+  // 2) 막힌 채로 검증에 넘긴다
+  const onward = reduce(asked.state, { type: 'OWNER_ANSWERED', at: at(60), questionId: id, choiceId: '2', note: null });
+  assert.equal(onward.state.phase, 'POST_REDTEAM');
+  assert.deepEqual(onward.effects, [{ kind: 'invokeButler', role: 'redteam', purpose: 'post' }]);
+  // 거부가 있었어도 커밋까지 해냈다면 평소대로 간다
+  const worked = reduce(state, { ...finished(state), result: { ...RESULT, permissionDenials: ['Bash: rm -rf /'] } } as WalterEvent);
+  assert.equal(worked.state.phase, 'POST_REDTEAM');
 });

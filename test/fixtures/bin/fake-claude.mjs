@@ -14,6 +14,8 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 const argv = process.argv.slice(2);
 const env = process.env;
 if (env.WALTER_ARGV_LOG) appendFileSync(env.WALTER_ARGV_LOG, `${JSON.stringify(argv)}\n`);
+// 자식이 물려받은 CLAUDE*·WALTER_KEEP* 변수 이름을 남긴다(값은 남기지 않는다)
+if (env.WALTER_ENV_LOG) appendFileSync(env.WALTER_ENV_LOG, `${JSON.stringify(Object.keys(env).filter((k) => /^(CLAUDE|WALTER_KEEP)/.test(k)).sort())}\n`);
 
 if (argv.includes('--version')) {
   console.log('9.9.9 (fake-claude)');
@@ -21,7 +23,7 @@ if (argv.includes('--version')) {
 }
 if (argv.includes('--help')) {
   console.log([
-    '  --permission-mode <mode>  (choices: "acceptEdits", "plan")',
+    env.FAKE_HELP_NO_AUTO ? '  --permission-mode <mode>  (choices: "acceptEdits", "plan")' : '  --permission-mode <mode>  (choices: "acceptEdits", "auto", "plan")',
     '  --tools <tools...>  "" for none',
     '  --strict-mcp-config',
     '  --disable-slash-commands',

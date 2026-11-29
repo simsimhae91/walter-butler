@@ -104,6 +104,24 @@ export async function probeBin(bin: string, env: NodeJS.ProcessEnv = process.env
   return { available: true, version: line || null, detail: found, path: found };
 }
 
+/**
+ * 부모 Claude Code 세션이 자식에게 물려주는, "그 세션에만 속한" 변수들.
+ * walter를 Claude Code 세션 안(에이전트의 셸, Orca 등)에서 실행하면 이 변수들이 수행원·집사 CLI까지 내려가,
+ * 자식이 부모 세션의 플러그인 훅과 메시징 소켓에 묶인다(실측: 호출마다 2초~210초로 들쭉날쭉).
+ * 주인의 설정 폴더(CLAUDE_CONFIG_DIR)나 API 주소 같은 "주인 환경"은 건드리지 않는다.
+ */
+export const PARENT_SESSION_ENV: readonly string[] = [
+  'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_CHILD_NOTES_DIR',
+  'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_SESSION_ATTENDED', 'CLAUDE_PID', 'CLAUDE_CODE_PLUGIN_DIRS',
+];
+
+/** walter가 띄우는 CLI는 새 세션이어야 한다: 부모 세션 표식을 뺀 환경을 돌려준다. */
+export function freshSessionEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = { ...env };
+  for (const key of PARENT_SESSION_ENV) delete clean[key];
+  return clean;
+}
+
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);

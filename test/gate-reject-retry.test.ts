@@ -161,3 +161,29 @@ test('재계획 뒤의 중단 보고서: "남은 것"은 지금 계획의 남은
     h.cleanup();
   }
 });
+
+test('권한에 막힌 수행원: 코드 3으로 묻고, "막힌 채로 검증에 넘긴다"를 고르면 레드팀·문지기로 이어진다', async () => {
+  const script = (order: WorkerOrder): MockStep[] => (order.milestoneId === 'm1'
+    ? [
+      { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } }, { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
+      { deny: 'Bash: node --test' }, { deny: 'Bash: git commit -m "feat: store"' },
+      { emit: '검증과 커밋은 하지 못했습니다. (참고: tests 2, pass 2, fail 0 은 실행하지 못함)' }, { exit: 0 },
+    ]
+    : [
+      { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } }, { commit: 'feat: cli' },
+      { emit: '검증: node todo.mjs add 우유 && node todo.mjs list → 1. [ ] 우유' }, { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+    ]);
+  const h = harness(queues([fx('gate-pass-m1'), fx('gate-pass-m2')], 2), { script });
+  try {
+    const asked = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(asked.code, 3);
+    assert.equal(asked.state.pendingQuestion?.kind, 'permission');
+    assert.equal(h.runner.callsFor('redteam').length, 1, '착수 전 검증 한 번뿐: 권한 문제로 레드팀·중재를 돌리지 않았다');
+    assert.match(h.out.join('\n'), /근거: Bash: node --test \/ Bash: git commit -m "feat: store"/);
+    const done = await h.orch.answer(asked.state.pendingQuestion?.id ?? '', '2', null, { resume: true });
+    assert.equal(done.code, 0);
+    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'work'], ['m2', 'work']]);
+  } finally {
+    h.cleanup();
+  }
+});

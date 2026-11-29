@@ -113,6 +113,7 @@ export class Orchestrator {
       clock: this.clock,
       out: this.out,
       butlerTimeoutMs: config.butler.timeoutMs,
+      workerArgs: (id) => (id === 'mock' ? [] : config.adapters[id].extraArgs),
     };
     this.engine = new Engine(deps, state);
     return this.engine;

@@ -1,7 +1,7 @@
 import type { ArbitrationRuling, ButlerId, Conflict, OwnerQuestion, RedteamReport, Ruling } from '../types.js';
 import {
   type ButlerContext, type ButlerDef, SchemaError, bullets, list, obj, oneOf, ownerQuestion, renderAnswers,
-  renderBrief, renderPlan, section, str, strList, systemPrompt,
+  renderBrief, renderPlan, renderWorkers, section, str, strList, systemPrompt,
 } from './contract.js';
 import { renderFacts } from './redteam.js';
 
@@ -95,6 +95,7 @@ export const arbiter: ButlerDef<ArbitrationRuling> = {
     '상한을 늘려서 해결하지 않는다. 상한은 주인 답변으로만 바뀐다.',
     'basis에 브리프의 완료 기준 id를 인용한다.',
     'ASK_OWNER의 질문은 하나, 선택지 2~4개, 각 선택의 결과(무엇을 포기하는지)를 적는다.',
+    '선택지는 주인의 답만으로 walter가 실제로 이어 갈 수 있는 것이어야 한다. walter는 수행원의 권한·설정·환경을 스스로 바꾸지 않는다. 그런 변경이 필요한 선택지에는 consequence에 "주인이 직접 할 일"(어느 파일의 무엇을 고치는지)을 적는다.',
     '주인 답변 이력에 이 충돌에 대한 답이 있으면 그 답을 따라 판정하고 다시 묻지 않는다. 주인의 메모는 changes에 옮겨 적는다.',
     '"둘 다 좋다" 같은 회피를 하지 않는다. 판정은 하나다.',
   ], 'ArbitrationRuling', SCHEMA),
@@ -119,6 +120,7 @@ export const arbiter: ButlerDef<ArbitrationRuling> = {
         `게이트 반려 ${state.gateRejects}/${state.limits.maxGateRejects}`,
         `같은 충돌 반복 ${state.conflictRepeats}회`,
       ]),
+      section('쓸 수 있는 수행원 (실행 플래그는 .walter/config.json의 adapters.<수행원>.extraArgs. 주인만 바꾼다)', renderWorkers(ctx.workers)),
       section('주인 답변 이력', renderAnswers(state)),
     ].join('\n\n');
   },

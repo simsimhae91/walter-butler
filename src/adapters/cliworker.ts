@@ -10,6 +10,7 @@ export interface ParsedLine {
   events: WorkerEvent[];
   sessionId?: string | null;
   finalMessage?: string;
+  denials?: string[];        // 권한에 막힌 도구 호출. 최종 결과 줄이 주는 목록이 있으면 그것이 정본이다
 }
 
 export interface CliWorkerSpec {
@@ -49,6 +50,7 @@ export class CliWorkerHandle implements WorkerHandle {
   private pendingRestart: string[] | null = null;
   private relaunched: (() => void) | null = null;
   private relaunchError: Error | null = null;
+  private denials: string[] = [];
   private stopping = false;
   private aborted = false;
   private finished = false;
@@ -151,6 +153,7 @@ export class CliWorkerHandle implements WorkerHandle {
     }
     if (parsed.sessionId) this.sessionId = parsed.sessionId;
     if (parsed.finalMessage !== undefined) this.finalMessage = parsed.finalMessage;
+    if (parsed.denials) this.denials = [...new Set([...this.denials, ...parsed.denials])];
     for (const event of parsed.events) {
       if (event.kind === 'text') this.lastText = event.text; // 수행원이 직접 낸 마지막 글(최종 보고가 따로 없을 때 쓴다)
       this.push(event);
@@ -217,6 +220,7 @@ export class CliWorkerHandle implements WorkerHandle {
       finalMessage: this.finalMessage || this.lastText,
       aborted: this.aborted,
       logPath: path.join(order.runDir, 'stdout.jsonl'),
+      ...(this.denials.length > 0 ? { permissionDenials: this.denials } : {}),
     };
     writeJson(path.join(order.runDir, 'result.json'), result);
     fs.rmSync(path.join(order.runDir, 'worker.pid'), { force: true });
