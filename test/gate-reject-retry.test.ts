@@ -124,3 +124,26 @@ test('문지기는 마일스톤 전체를 본다: 중단된 첫 시도의 커밋
     h.cleanup();
   }
 });
+
+test('재계획 뒤의 중단 보고서: "남은 것"은 지금 계획의 남은 마일스톤이다', async () => {
+  // m1 통과 → m2에서 레드팀 WARN → 중재 REVISE_PLAN → 새 계획(2개) → 착수 전 레드팀 BLOCK → 중재 STOP
+  const h = harness({
+    intent: [fx('brief')],
+    strategy: [fx('plan'), fx('plan-revised')],
+    redteam: [fx('redteam-pre-pass'), fx('redteam-post-pass'), fx('redteam-post-warn'), fx('redteam-pre-block')],
+    arbiter: [fx('arbiter-revise-plan'), fx('arbiter-stop')],
+    gate: [fx('gate-pass-m1')],
+  });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 4);
+    assert.equal(state.completed.length, 1);
+    assert.equal(state.milestoneIndex, 0, '새 계획의 첫 마일스톤에서 멈췄다');
+    const report = fs.readFileSync(state.reportPath, 'utf8');
+    const remaining = report.slice(report.indexOf('## 남은 것'), report.indexOf('## 주인이 정할 것'));
+    assert.match(remaining, /- m1 저장소 계층과 테스트 \(미완\)\n- m2 CLI 진입점과 사용법 \(미완\)/);
+    assert.match(report, /- m1 저장소 계층과 테스트 \(mock, 시도 1\) — 게이트 통과/);
+  } finally {
+    h.cleanup();
+  }
+});

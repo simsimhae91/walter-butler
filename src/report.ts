@@ -134,7 +134,8 @@ export function renderReport(state: GoalState, lines: EventLine[], scope: 'miles
   ];
   const remaining: string[] = [];
   if (scope !== 'final') {
-    const left = (state.plan?.milestones ?? []).slice(state.completed.length).map((m) => `${m.id} ${m.title} (미완)`);
+    // 재계획하면 계획에는 남은 마일스톤만 있으므로, 완료 개수가 아니라 지금 계획의 현재 위치부터 센다
+    const left = (state.plan?.milestones ?? []).slice(state.milestoneIndex).map((m) => `${m.id} ${m.title} (미완)`);
     remaining.push(...left);
   }
   if (state.gate?.verdict === 'REJECT') remaining.push(...state.gate.missing.map((m) => `반려 사유 미해결: ${m}`));
@@ -193,7 +194,7 @@ export function renderStatus(state: GoalState, lines: EventLine[], now: Date): s
     ...(state.dryRun ? ['참고  dry-run 목표입니다. 수행원을 띄우지 않았습니다(단계 표시는 "띄우려던 자리"입니다).'] : []),
     `단계  ${state.phase}${milestone ? ` · ${milestone.id} "${milestone.title}" (${Math.min(state.milestoneIndex + 1, total)}/${total}) · 수행원 ${milestone.worker} · 시도 ${state.attempt}` : ''}`,
     ...(state.blockedReason ? [`사유  ${state.blockedReason}`] : []),
-    `진행  완료한 마일스톤 ${state.completed.length}/${total}`,
+    `진행  완료한 마일스톤 ${state.completed.length}개${state.planRevisions > 0 ? ` · 재계획 ${state.planRevisions}회(지금 계획은 ${total}개)` : ` / ${total}개`}`,
     `상한  지시 ${state.steers}/${limits.maxSteersPerMilestone} · 중단 ${state.aborts}/${limits.maxAbortsPerMilestone} · 반려 ${state.gateRejects}/${limits.maxGateRejects} · 시도 ${state.attempt}/${limits.maxAttempts} · 재계획 ${state.planRevisions}/${limits.maxPlanRevisions} · 시간 ${hhmm(elapsed)}/${hhmm(limits.maxWallClockMs)}`,
     `작업  ${state.branch ? `브랜치 ${state.branch} · ` : ''}${state.workdir}`,
     '최근 이벤트',

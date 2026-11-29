@@ -159,7 +159,7 @@ $ echo $?
 $ walter status --repo <demo-repo>
 목표  g-20261129-1833-768a · 할 일을 추가·목록·완료 처리하는 Node CLI(todo.mjs)를 만든다.
 단계  DONE · m2 "CLI 진입점과 사용법" (2/2) · 수행원 mock · 시도 1
-진행  완료한 마일스톤 2/2
+진행  완료한 마일스톤 2개 / 2개
 상한  지시 0/3 · 중단 0/2 · 반려 0/3 · 시도 1/4 · 재계획 0/2 · 시간 00:00/04:00
 작업  브랜치 walter/g-20261129-1833-768a · <demo-repo>/.walter/worktrees/g-20261129-1833-768a
 최근 이벤트
@@ -267,7 +267,7 @@ $ WALTER_MOCK_DELAY_MS=1200 walter run "간단한 할 일 앱 CLI를 만들어�
 $ walter status --repo <demo-repo>
 목표  g-20261129-1833-ecee · 할 일을 추가·목록·완료 처리하는 Node CLI(todo.mjs)를 만든다.
 단계  RUNNING · m1 "저장소 계층과 테스트" (1/2) · 수행원 mock · 시도 1
-진행  완료한 마일스톤 0/2
+진행  완료한 마일스톤 0개 / 2개
 상한  지시 0/3 · 중단 0/2 · 반려 0/3 · 시도 1/4 · 재계획 0/2 · 시간 00:00/04:00
 작업  브랜치 walter/g-20261129-1833-ecee · <demo-repo>/.walter/worktrees/g-20261129-1833-ecee
 최근 이벤트

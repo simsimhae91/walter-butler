@@ -202,3 +202,19 @@ test('다른 실행의 진행 보고는 받지 않는다', () => {
   assert.throws(() => reduce(state, { ...progress(state), runId: 'r9999-m1-work' } as WalterEvent), IllegalTransitionError);
   assert.throws(() => reduce(state, { ...finished(state), runId: 'r9999-m1-work' } as WalterEvent), IllegalTransitionError);
 });
+
+test('시도 상한에 걸린 질문: 반려 뒤라면 "다시 검수"가 아니라 "받아들인다"를 고르게 한다', () => {
+  // 시도 1회만 허용: 첫 반려에서 곧바로 상한에 걸린다
+  let state = runningState({ maxAttempts: 1 });
+  state = feed([finished(state), reported('redteam', 'post', fx('redteam-post-pass'), 21)], state).state;
+  const rejected = reduce(state, reported('gate', 'milestone', { ...fx('gate-reject-m2'), milestoneId: 'm1' }, 22));
+  assert.equal(rejected.state.phase, 'AWAITING_OWNER');
+  assert.deepEqual(rejected.state.pendingQuestion?.options.map((o) => o.action), ['rework', 'accept', 'stop']);
+  assert.match(rejected.state.pendingQuestion?.question ?? '', /1번 시도했습니다\(상한 1회\)/);
+
+  // 중재가 수정을 지시했는데 상한이면: 한 번 더 고치거나, 지금 결과로 문지기에게 넘기거나, 중단
+  let post = runningState({ maxAttempts: 1 });
+  post = feed([finished(post), reported('redteam', 'post', fx('redteam-post-warn'), 21)], post).state;
+  const fix = reduce(post, reported('arbiter', 'post', fx('arbiter-order-fix'), 22));
+  assert.deepEqual(fix.state.pendingQuestion?.options.map((o) => o.action), ['fix', 'toGate', 'stop']);
+});
