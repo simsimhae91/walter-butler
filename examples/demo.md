@@ -26,7 +26,9 @@ $ walter init --repo <demo-repo>
 만듦  <demo-repo>/.walter/config.json
 만듦  <demo-repo>/.walter/owner-profile.md
 설정  수행원 claude: --permission-mode auto (Claude Code의 자동 승인 모드: 테스트 실행·커밋까지 스스로 하고, 위험한 동작은 Claude Code가 막습니다)
+설정  수행원 claude: --include-partial-messages (긴 출력을 쓰는 동안에도 살아 있는지 봅니다. 없으면 쓰는 중인 수행원이 정체로 보일 수 있습니다)
 설정  수행원 sz: --permission-mode auto (Claude Code의 자동 승인 모드: 테스트 실행·커밋까지 스스로 하고, 위험한 동작은 Claude Code가 막습니다)
+설정  수행원 sz: --include-partial-messages (긴 출력을 쓰는 동안에도 살아 있는지 봅니다. 없으면 쓰는 중인 수행원이 정체로 보일 수 있습니다)
 설정  수행원 codex: --json --sandbox workspace-write --skip-git-repo-check (작업 폴더 안 쓰기 허용, git 저장소가 아니어도 실행)
 설정  집사 두뇌 claude: --tools "" --strict-mcp-config --disable-slash-commands --setting-sources project,local --no-session-persistence (도구·MCP·스킬·개인 설정 없이 읽고 판단만, 세션 기록도 남기지 않음)
       바꾸려면 <demo-repo>/.walter/config.json의 extraArgs를 고치세요.
@@ -43,7 +45,7 @@ $ walter doctor --repo <demo-repo>
 node           OK      v24.22.2               ~/.nvm/versions/node/v24.22.2/bin/node
 git            OK      2.52.0
 수행원 sz      (없음)  -                      꺼져 있음 — /sz 플러그인이 설치돼 있다면 `walter run --worker sz`로 지목하거나 .walter/config.json의 adapters.sz.enabled를 true로
-수행원 claude  OK      2.1.332 (Claude Code)  ~/.local/bin/claude · extraArgs: --permission-mode auto
+수행원 claude  OK      2.1.332 (Claude Code)  ~/.local/bin/claude · extraArgs: --permission-mode auto --include-partial-messages
 수행원 codex   OK      codex-cli 0.171.0      ~/.local/bin/codex · extraArgs: --json --sandbox workspace-write --skip-git-repo-check
 수행원 mock    OK      내장                   픽스처 스크립트 재생(테스트·데모용)
 집사 두뇌      claude  (기본 모델)            <demo-repo>/.walter/config.json · extraArgs: --tools "" --strict-mcp-config --disable-slash-commands --setting-sources project,local --no-session-persistence

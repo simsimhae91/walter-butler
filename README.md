@@ -6,7 +6,7 @@ UI는 없다. `walter` CLI 하나이고, 모든 상태는 `.walter/` 아래 파�
 
 - 로컬 전용. 외부로 메시지를 보내거나 배포·결제하지 않는다. 요청에 그런 일이 들어 있으면 브리프에 "주인 확인 없이 실행 금지"로 적고, 실행은 주인이 한다.
 - 런타임 의존성 0개(Node 내장 모듈만). devDependency는 `typescript`, `@types/node` 둘.
-- 실제 `claude` 집사 + 실제 `claude` 수행원으로 작은 목표를 끝까지 돌려 확인했다([examples/real-run.md](examples/real-run.md)). `codex`·`sz`는 아직 실제로 돌려 보지 않았다 — [검증 범위와 한계](#검증-범위와-한계).
+- 실제 `claude` 집사 + 실제 `claude` 수행원으로 작은 목표를 끝까지 돌려 확인했다([examples/real-run.md](examples/real-run.md): 세 줄짜리 요청이 68초, 집사 6회·수행원 1회). `codex`·`sz`는 아직 실제로 돌려 보지 않았다 — [검증 범위와 한계](#검증-범위와-한계).
 
 ## 설치
 
@@ -80,12 +80,14 @@ walter run "<요청문>"   # 기본 후보: sz, claude, codex 중 쓸 수 있는
 
   | 대상 | 기본 `extraArgs` (`--help`에 있을 때만) | 뜻 |
   |---|---|---|
-  | 수행원 `claude`, `sz` | `--permission-mode auto` | Claude Code의 자동 승인 모드. 테스트 실행·커밋까지 스스로 하고, 위험한 동작은 Claude Code가 막는다 |
+  | 수행원 `claude`, `sz` | `--permission-mode auto --include-partial-messages` | 자동 승인 모드: 테스트 실행·커밋까지 스스로 하고, 위험한 동작은 Claude Code가 막는다. 생성 중 조각 받기: 긴 출력을 쓰는 동안에도 살아 있는지 본다(내용은 로그에 싣지 않는다) |
   | 수행원 `codex` | `--json --sandbox workspace-write --skip-git-repo-check` | 작업 폴더 안 쓰기 허용 |
   | 집사 두뇌 `claude` | `--tools "" --strict-mcp-config --disable-slash-commands --setting-sources project,local --no-session-persistence` + `--system-prompt` | 도구·MCP·스킬·개인 설정 없이 읽고 판단만. 세션 기록도 남기지 않는다 |
   | 집사 두뇌 `codex` | `--sandbox read-only --skip-git-repo-check --ephemeral` | 읽고 판단만 |
 
   수행원 권한을 `--permission-mode acceptEdits`로 낮추면 파일 수정만 되고 셸 명령은 승인 대기에 걸린다. 실제로 돌려 보니 그 상태로는 수행원이 테스트 실행도 커밋도 못 했다. 수행원이 권한에 막혀 아무것도 남기지 못하면, walter는 레드팀·재계획을 돌리지 않고 바로 질문 카드로 알린다.
+
+  `--include-partial-messages`는 빼지 않는 편이 좋다. 실측으로 수행원이 600줄짜리 파일 하나를 쓰는 동안 스트림이 149초 동안 한 줄도 내지 않았고, 정체 기준은 90초다. 이 플래그가 없으면 쓰는 중인 수행원이 정체로 보인다. 예전에 만든 `.walter/config.json`에는 없으니 `adapters.claude.extraArgs`(`sz`도)에 더해 준다.
 - **집사 호출은 가볍게, 수행원은 주인 환경 그대로.** 집사는 판단만 하므로 주인의 플러그인·MCP·스킬을 끌고 오지 않는다(실측: 호출당 맥락 약 12만 토큰 → 642토큰). 수행원은 주인의 Claude Code 환경 전체로 돈다.
 - **Claude Code 세션 안에서 실행해도 된다.** walter가 띄우는 CLI는 부모 세션의 변수(`CLAUDE_CODE_SESSION_ID` 등)를 물려받지 않는 새 세션이다.
 
@@ -98,11 +100,11 @@ walter run "<요청문>"   # 기본 후보: sz, claude, codex 중 쓸 수 있는
 | # | 집사 | 하는 일 | 내는 것 | 코드로 강제하는 것 |
 |---|---|---|---|---|
 | 1 | 의도·기준 파악관 `intent` | 요청과 프로파일을 읽어 브리프 1장으로 못 박는다. 정말 모호한 것만 묻는다 | `TaskBrief` (완료 기준 ≤5, 질문 ≤3) | 질문 한도를 넘기면 묻지 않고 가정으로 적은 뒤 진행 |
-| 2 | 전략·위임 지휘관 `strategy` | 누구에게, 어떤 마일스톤으로, 어떤 지시서로 맡길지 | `DelegationPlan` (마일스톤 2~5) | 설치 안 된 수행원 배정은 계약 위반 |
-| 3 | 중간 관제·궤도 수정관 `monitor` | 수행원이 도는 동안 로그·커밋·경과 시간을 본다 | `KEEP` / `STEER` / `ABORT` / `ESCALATE` | 이미 한 지시의 반복, 근거 없는 ABORT 거부. 지시 3회·중단 2회를 넘기면 주인에게 |
+| 2 | 전략·위임 지휘관 `strategy` | 누구에게, 어떤 마일스톤으로, 어떤 지시서로 맡길지. 한 번에 끝낼 일은 쪼개지 않는다 | `DelegationPlan` (마일스톤 1~5) | 설치 안 된 수행원 배정은 계약 위반 |
+| 3 | 중간 관제·궤도 수정관 `monitor` | 수행원이 도는 동안 로그·커밋·경과 시간을 본다. 커밋이 없다는 것만으로는 멈추지 않고, 돌고 있는 긴 명령은 기다린다 | `KEEP` / `STEER` / `ABORT` / `ESCALATE` | 이미 한 지시의 반복, 근거 없는 ABORT 거부. 지시 3회·중단 2회를 넘기면 주인에게 |
 | 4 | 직언·레드팀 검증관 `redteam` | 착수 전과 마감 직전에 반론 | `PASS` / `WARN` / `BLOCK`, 지적 ≤5 | 지적마다 근거 필수 |
 | 5 | 총괄 중재자 `arbiter` | 집사끼리 부딪히면 브리프 기준으로 하나를 정한다. 예산 담당이 아니다 | `PROCEED` / `PROCEED_WITH_CHANGES` / `REVISE_PLAN` / `ORDER_FIX` / `ASK_OWNER` / `STOP` | BLOCK을 변경 없이 넘길 수 없다. 같은 충돌 2회면 주인에게 |
-| 6 | 문지기·품질 게이트 `gate` | 완료 조건을 기준별로 확인 | `PASS` / `REJECT` + 기준별 증거 | **증거가 수행원의 실제 결과(변경 파일·커밋·로그 문구)를 인용하지 않으면 PASS를 REJECT로 내린다** |
+| 6 | 문지기·품질 게이트 `gate` | 완료 조건을 기준별로 확인 | `PASS` / `REJECT` + 기준별 증거 | **증거가 walter의 기록(변경 파일·커밋·실제로 실행된 명령과 그 출력)을 인용하지 않으면 PASS를 REJECT로 내린다. 수행원이 쓴 글은 증거로 세지 않는다** |
 | 7 | 기억·회고 기록관 `retro` | 주인 피드백과 삽질 로그로 프로파일을 갱신 | 프로파일 추가 줄, 교훈 | 네 절에 추가만. 중복은 거르고 주인이 쓴 줄은 건드리지 않는다 |
 
 집사는 읽고 판단만 한다. 필요한 맥락(브리프, 계획, 로그 꼬리, diff 요약, 주인 답변 이력, 프로파일)은 엔진이 프롬프트에 인라인하고, 파일을 쓰는 것은 엔진과 수행원뿐이다. 모든 집사 출력은 JSON 계약 하나이고, 스키마가 깨지면 복구를 1회 요청한 뒤 그래도 깨지면 멈춘다(기본값으로 때우지 않는다).
@@ -186,7 +188,7 @@ $ walter resume
 │   ├── brief.md  plan.md    # 사람이 읽는 사본
 │   ├── questions/q-*.json   # 질문 카드(chosen, note가 채워진다)
 │   ├── owner-inbox.jsonl    # walter steer 입력
-│   ├── runs/<runId>/        # order.md, stdout.jsonl, stderr.log, transcript.log, result.json
+│   ├── runs/<runId>/        # order.md, stdout.jsonl, stderr.log, transcript.log, tool-record.log, result.json
 │   ├── REPORT.md            # 주인용 리포트
 │   └── retro.md
 └── worktrees/<goalId>/      # 작업 트리
@@ -225,9 +227,11 @@ src/cli.ts                   walter 명령
 ## 검증 범위와 한계
 
 - `npm test`: 오프라인 테스트 전부 통과. 수행원 어댑터는 가짜 CLI(`test/fixtures/bin/fake-*.mjs`)로 argv·NDJSON 파싱·`--resume` 재시작·SIGTERM→SIGKILL을 확인했다.
-- **실제로 돌려 본 것**: `claude`(Claude Code 2.1.332)를 집사 두뇌와 수행원으로 써서 작은 목표 하나를 `DONE`까지([examples/real-run.md](examples/real-run.md)). 레드팀 지적 → 문지기 반려 → 재작업 → 통과가 실제 모델로 일어났다. 권한에 막힌 수행원을 두고 5번 집사가 주인에게 묻는 장면도 실제로 나왔다.
-- **실제로 돌려 보지 않은 것**: `codex`·`sz` 수행원, `codex` 집사 두뇌(가짜 CLI 테스트와 `--help` 확인만), 3번 집사의 실제 관제 판단(STEER·ABORT·ESCALATE), 마일스톤 하나가 수십 분 걸리는 큰 목표. 처음 쓸 때는 작은 요청으로 `--dry-run`부터 해 보기를 권한다.
-- 엔진은 완료 기준의 검증 명령을 직접 실행하지 않는다(집사가 쓴 명령을 셸에서 돌리지 않기 위해서다). 문지기는 수행원이 남긴 로그·커밋·변경 파일로 판정하므로, 수행원이 출력을 지어내면 문자열 대조만으로는 못 잡는다.
+- **실제로 돌려 본 것**: `claude`(Claude Code 2.1.332)를 집사 두뇌와 수행원으로 써서 작은 목표를 `DONE`까지 두 번([examples/real-run.md](examples/real-run.md)). 레드팀 지적 → 문지기 반려 → 재작업 → 통과가 실제 모델로 일어났다. 권한에 막힌 수행원을 두고 5번 집사가 주인에게 묻는 장면도 실제로 나왔다.
+- **실제 모델에 따로 물어 본 것**: 3번 집사(커밋 없이 12분 도는 구간, 실행 중인 명령, 오래된 침묵, 끝나지 않는 명령)와 6번 집사(검증을 실제로 돌린 실행, 말로만 통과했다는 실행, 보고에 출력을 지어 적은 실행)에게 만든 기록을 주고 판정을 받았다. 숫자는 [DECISIONS.md](DECISIONS.md)에 있다.
+- **실제로 돌려 보지 않은 것**: `codex`·`sz` 수행원, `codex` 집사 두뇌(가짜 CLI 테스트와 `--help` 확인만), 실제 실행 도중의 관제 판정(STEER·ABORT·ESCALATE), 마일스톤 하나가 수십 분 걸리는 큰 목표. `codex`가 긴 출력을 쓰거나 긴 명령을 돌리는 동안 무엇을 내는지도 확인하지 못했다(조용하면 관제가 한 번은 기다린다). 처음 쓸 때는 작은 요청으로 `--dry-run`부터 해 보기를 권한다.
+- 엔진은 완료 기준의 검증 명령을 직접 실행하지 않는다(집사가 쓴 명령을 셸에서 돌리지 않기 위해서다). 문지기는 walter가 기록한 것(변경 파일·커밋·`tool-record.log`의 실행된 명령과 그 출력)으로 판정하고, 수행원이 쓴 글(완료 보고 포함)은 증거로 세지 않는다. 남는 구멍은 둘이다: 수행원이 명령 자체를 꾸미면(`echo`로 출력 흉내) 문자열 대조로는 못 잡고, 인용한 기록이 그 기준에 맞는 증거인지는 4·6번 집사의 판단이다.
+- 작업 크기에 따라 집사를 건너뛰는 기능은 없다. 가장 작은 목표도 집사 6회(의도 → 전략 → 착수 전 레드팀 → 마감 레드팀 → 문지기 → 회고)와 수행원 1회를 쓴다. 3번 집사는 수행원이 1분 넘게 돌 때만, 5번 집사는 레드팀이 지적했을 때만 부른다. 검수를 줄이는 손잡이는 일부러 두지 않았다(이유는 [DECISIONS.md](DECISIONS.md)).
 - 수행원은 한 번에 하나만 돈다. 계획의 `parallelGroup`은 자리만 있다.
 - 죽은 엔진이 남긴 수행원 프로세스는 `resume` 때 `ps`로 이 목표의 것인지 확인한 뒤에만 끝낸다. 확인하지 못하면 건드리지 않고 알린다.
 - git 저장소 "최상위"가 아닌 폴더에서는 브랜치 없이 제자리에서 작업하고 커밋을 만들지 않는다.
