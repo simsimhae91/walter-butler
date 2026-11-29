@@ -70,7 +70,10 @@ test('STEER 3회 뒤 4번째는 주인 질문으로 바뀐다', () => {
   // '한 번 더'를 고르면 딱 1회의 여유가 생긴다
   const more = reduce(fourth.state, { type: 'OWNER_ANSWERED', at: at(60), questionId: fourth.state.pendingQuestion?.id ?? '', choiceId: '1', note: null });
   assert.equal(more.state.phase, 'RUNNING');
-  assert.equal(more.state.steers, 2);
+  assert.equal(more.state.steers, 3, '"한 번 더"는 다시 띄우는 그 한 번뿐이다. 상한을 되돌리지 않는다');
+  assert.ok(more.state.steerMessages.includes('지시 4'), '카드가 약속한 새 지시가 다음 지시서에 들어간다');
+  const fifth = reduce(more.state, reported('monitor', 'tick', { ...fx('monitor-steer'), steerMessage: '지시 5' }, 70));
+  assert.equal(fifth.state.phase, 'AWAITING_OWNER', '또 어긋나면 또 묻는다');
 });
 
 test('ABORT가 상한(2회)을 넘으면 주인에게 방향을 묻는다', () => {
@@ -81,6 +84,10 @@ test('ABORT가 상한(2회)을 넘으면 주인에게 방향을 묻는다', () =
   assert.equal(third.state.phase, 'AWAITING_OWNER');
   assert.deepEqual(kinds(third.effects), ['stopWorker', 'askOwner']);
   assert.deepEqual(third.state.pendingQuestion?.options.map((o) => o.action), ['replan', 'retry', 'stop']);
+  const once = reduce(third.state, { type: 'OWNER_ANSWERED', at: at(60), questionId: third.state.pendingQuestion?.id ?? '', choiceId: '2', note: null });
+  assert.deepEqual([once.state.phase, once.state.aborts], ['RUNNING', 2]);
+  const fourth = reduce(once.state, reported('monitor', 'stall', fx('monitor-abort'), 70));
+  assert.equal(fourth.state.phase, 'AWAITING_OWNER', '허락받은 한 번 뒤에 또 멈추면 다시 묻는다(슬쩍 한 번 더 돌리지 않는다)');
   const replan = reduce(third.state, { type: 'OWNER_ANSWERED', at: at(60), questionId: third.state.pendingQuestion?.id ?? '', choiceId: '1', note: null });
   assert.equal(replan.state.phase, 'PLAN');
   assert.deepEqual(replan.effects, [{ kind: 'invokeButler', role: 'strategy', purpose: 'replan' }]);

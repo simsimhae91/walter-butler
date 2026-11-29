@@ -50,20 +50,43 @@ export function isPidAlive(pid: number): boolean {
 
 export class LockedError extends Error {
   constructor(public readonly lockFile: string, public readonly pid: number) {
-    super(`이미 실행 중입니다 (pid ${pid}, ${lockFile})`);
+    super(`이미 실행 중입니다 (pid ${pid}, ${lockFile}). 그 pid가 walter가 아니라면(재부팅 뒤 pid 재사용 등) 이 잠금 파일을 지우세요`);
     this.name = 'LockedError';
   }
 }
 
-/** 살아 있는 pid가 쥔 잠금이면 LockedError. 죽은 pid의 잠금은 회수한다. 해제 함수를 돌려준다. */
+/**
+ * 잠금을 원자적으로 잡는다(O_EXCL): 둘이 동시에 들어오지 못한다.
+ * 살아 있는 pid가 쥐고 있으면 LockedError, 죽은 pid의 잠금은 회수한다. 해제 함수를 돌려준다.
+ */
 export function acquireLock(lockFile: string, at: string): () => void {
-  const held = readJson<{ pid?: number }>(lockFile);
-  if (held && typeof held.pid === 'number' && isPidAlive(held.pid)) throw new LockedError(lockFile, held.pid);
-  atomicWrite(lockFile, JSON.stringify({ pid: process.pid, at }));
-  return () => {
+  ensureDir(path.dirname(lockFile));
+  const release = (): void => {
     const mine = readJson<{ pid?: number }>(lockFile);
     if (mine?.pid === process.pid) fs.rmSync(lockFile, { force: true });
   };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lockFile, 'wx');
+      try {
+        fs.writeSync(fd, JSON.stringify({ pid: process.pid, at }));
+      } finally {
+        fs.closeSync(fd);
+      }
+      return release;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+    const held = readJson<{ pid?: number }>(lockFile);
+    if (held && typeof held.pid === 'number' && isPidAlive(held.pid)) throw new LockedError(lockFile, held.pid);
+    if (!held) {
+      // 방금 만들어져 아직 내용이 안 쓰인 잠금일 수 있다: 갓 만든 파일이면 남의 것으로 본다
+      const age = Date.now() - (fs.statSync(lockFile, { throwIfNoEntry: false })?.mtimeMs ?? 0);
+      if (age < 2000) throw new LockedError(lockFile, 0);
+    }
+    fs.rmSync(lockFile, { force: true }); // 죽은 pid(또는 깨진 파일)의 잠금은 회수하고 한 번 더 잡아 본다
+  }
+  throw new LockedError(lockFile, 0);
 }
 
 export function realpath(target: string): string {

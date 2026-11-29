@@ -1,6 +1,6 @@
 import type { Finding, RedteamReport, RedteamVerdict } from '../types.js';
 import {
-  type ButlerContext, type ButlerDef, SchemaError, bullets, list, obj, oneOf, renderAnswers, renderBrief, renderPlan, section,
+  type ButlerContext, type ButlerDef, SchemaError, bullets, list, obj, oneOf, renderAnswers, renderBrief, renderPlan, renderWorkspace, section,
   str, systemPrompt,
 } from './contract.js';
 
@@ -59,6 +59,8 @@ export const redteam: ButlerDef<RedteamReport> = {
       section('검증 시점', post ? 'post — 마감 직전(수행원이 방금 끝냈다)' : 'pre — 착수 전(아직 아무것도 실행하지 않았다)'),
       section('브리프', renderBrief(state.brief)),
       section('계획', renderPlan(state.plan, post ? state.milestoneIndex : -1)),
+      section('작업 방식', renderWorkspace(ctx)),
+      ...(post ? [] : [section('저장소 파일', ctx.files || '(비어 있음)')]),
       section('주인 프로파일', ctx.profile),
       section('주인 답변 이력', renderAnswers(state)),
       ...(post ? [section('이번 실행 결과 (주장과 증거를 대조할 것)', renderFacts(ctx))] : []),

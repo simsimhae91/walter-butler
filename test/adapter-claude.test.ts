@@ -51,7 +51,8 @@ test('claude 어댑터: stream-json을 이벤트로 옮기고 세션·최종 보
     const events = handle.events(0);
     const order = events.filter((e) => e.kind !== 'progress').map((e) => e.kind);
     assert.deepEqual(order, ['init', 'text', 'tool', 'text', 'text', 'text', 'exit']);
-    assert.deepEqual(events.find((e) => e.kind === 'init'), { kind: 'init', at: events[0]?.at, sessionId: 'sess-fake-001' });
+    const init = events.find((e) => e.kind === 'init');
+    assert.equal(init?.kind === 'init' && init.sessionId, 'sess-fake-001');
     assert.equal(handle.sessionId, 'sess-fake-001');
     assert.deepEqual(events.find((e) => e.kind === 'tool' && e.name === 'Write'), { kind: 'tool', at: events.find((e) => e.kind === 'tool')?.at, name: 'Write', summary: 'a.txt' });
     assert.ok(events.some((e) => e.kind === 'text' && e.text === '[result] tests 2, pass 2, fail 0'));
@@ -88,8 +89,10 @@ test('claude 어댑터: steer는 프로세스를 끝내고 --resume <sessionId> 
     const result = await handle.waitDone();
     const calls = argvLog(s.log);
     assert.equal(calls.length, 2);
-    assert.deepEqual(calls[1], ['-p', 'A 대신 B', '--output-format', 'stream-json', '--verbose', '--resume', 'sess-fake-001']);
-    assert.equal(result.finalMessage, '완료(이어서): A 대신 B');
+    // 지시문 끝에 목표·실행 표식이 붙는다: 엔진이 죽은 뒤 남은 프로세스가 이 목표의 것인지 알아볼 수 있게
+    const steered = 'A 대신 B\n\n[walter g-test r0001-m1-work]';
+    assert.deepEqual(calls[1], ['-p', steered, '--output-format', 'stream-json', '--verbose', '--resume', 'sess-fake-001']);
+    assert.equal(result.finalMessage, `완료(이어서): ${steered}`);
     assert.equal(result.aborted, false);
     assert.deepEqual(result.filesTouched, ['a.txt', 'a2.txt', 'b.txt', 'b2.txt']);
     // 이미 끝난 뒤의 지시는 다시 띄우지 않는다
@@ -172,6 +175,46 @@ test('claude 어댑터: steer로 다시 띄운 프로세스도 stop이 끝내고
   }
 });
 
+test('claude 어댑터: 다시 띄우기에 실패한 steer는 정상 종료로 둔갑하지 않는다', async () => {
+  const s = setup({ FAKE_HANG: '1' });
+  try {
+    // 실행 파일을 복사해 쓰다가, steer 직전에 지워 다시 띄우기를 실패시킨다
+    const bin = path.join(s.root, 'claude-copy.mjs');
+    fs.copyFileSync(fakeBin('fake-claude.mjs'), bin);
+    fs.chmodSync(bin, 0o755);
+    const adapter = new ClaudeAdapter({ config: { bin, extraArgs: [] }, env: { PATH: process.env.PATH ?? '' }, childEnv: { FAKE_HANG: '1' }, progressMs: 40, graceMs: 300 });
+    const handle = await adapter.start(orderFor(s.repo, s.runDir)) as CliWorkerHandle;
+    await until(() => handle.sessionId !== null);
+    fs.rmSync(bin);
+    await assert.rejects(() => handle.steer('A 대신 B'), /다시 띄우지 못/);
+    const result = await handle.waitDone();
+    assert.equal(result.aborted, true, '우리가 끊은 실행이다');
+    assert.ok(handle.events(0).some((e) => e.kind === 'error' && e.message.includes('다시 띄우지 못')));
+  } finally {
+    rm(s.root);
+  }
+});
+
+test('claude 어댑터: 수행원이 남긴 손자 프로세스가 출력 파이프를 쥐고 있어도 종료를 놓치지 않는다', async () => {
+  const pidDir = tmpDir();
+  const s = setup({ FAKE_ORPHAN: path.join(pidDir, 'orphan.pid') });
+  let orphan = 0;
+  try {
+    const handle = await s.adapter.start(orderFor(s.repo, s.runDir));
+    const started = Date.now();
+    const result = await handle.waitDone();
+    assert.ok(Date.now() - started < 5000, '손자가 파이프를 닫기를 끝없이 기다리지 않는다');
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.finalMessage, '완료: 파일 2개를 만들었습니다');
+    orphan = Number(fs.readFileSync(path.join(pidDir, 'orphan.pid'), 'utf8'));
+    assert.ok(orphan > 0);
+  } finally {
+    if (orphan > 0) { try { process.kill(orphan, 'SIGKILL'); } catch { /* 이미 끝남 */ } }
+    rm(pidDir);
+    rm(s.root);
+  }
+});
+
 test('claude 어댑터: 비정상 종료는 실패로 숨기지 않고 exitCode로 남긴다', async () => {
   const s = setup({ FAKE_EXIT: '3' });
   try {
@@ -208,6 +251,17 @@ test('CLI 집사 러너: claude -p --output-format json의 result를 꺼내 계�
     assert.deepEqual(argv.slice(2), ['--output-format', 'json', '--model', 'some-model', '--tools', '']);
     assert.ok(argv[1]?.startsWith('너는 월터 집사단의 1번 집사'), '시스템 프롬프트를 앞에 붙여 하나의 프롬프트로 보낸다');
     assert.ok(argv[1]?.includes('## 주인 요청 원문'));
+    // 시스템 프롬프트 플래그가 있으면 따로 넘긴다(Claude Code 기본 시스템 프롬프트를 대신한다)
+    const lean = new CliButlerRunner({
+      backend: 'claude', bin: fakeBin('fake-claude.mjs'), model: null, extraArgs: ['--tools', '', '--strict-mcp-config'], cwd: root, systemPromptFlag: '--system-prompt',
+      env: { PATH: process.env.PATH ?? '', FAKE_BUTLER_REPLY_FILE: reply, WALTER_ARGV_LOG: log },
+    });
+    await consult(lean, intent, ctxFor(state, 'brief'));
+    const leanArgv = argvLog(log)[1] ?? [];
+    assert.ok(leanArgv[1]?.startsWith('## 주인 요청 원문'), '-p에는 사용자 메시지만');
+    assert.deepEqual([leanArgv[2], leanArgv[3], leanArgv[4]], ['--output-format', 'json', '--system-prompt']);
+    assert.ok(leanArgv[5]?.startsWith('너는 월터 집사단의 1번 집사'));
+    assert.deepEqual(leanArgv.slice(6), ['--tools', '', '--strict-mcp-config']);
     assert.deepEqual(unwrapClaudeJson('[{"type":"system"},{"type":"result","result":"{}"}]'), { text: '{}', isError: false });
     assert.deepEqual(unwrapClaudeJson('그냥 글'), { text: '그냥 글', isError: false });
   } finally {
@@ -237,7 +291,13 @@ test('walter init·doctor: --help에 실제로 있는 플래그만 기본값으�
     const detected = await detectConfig(DEFAULT_CONFIG, env, ['claude', 'codex', 'butler']);
     assert.deepEqual(detected.config.adapters.claude.extraArgs, ['--permission-mode', 'acceptEdits']);
     assert.deepEqual(detected.config.adapters.codex.extraArgs, [], '설치 안 된 CLI의 플래그는 추측하지 않는다');
-    assert.deepEqual(detected.config.butler.extraArgs, ['--tools', '']);
+    assert.deepEqual(detected.config.butler.extraArgs, ['--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'project,local', '--no-session-persistence'],
+      '집사 호출은 도구·MCP·스킬·개인 설정 없이, 세션 기록도 남기지 않는다');
+    assert.equal(detected.config.butler.systemPromptFlag, '--system-prompt');
+    const codexOnly = await detectConfig({ ...DEFAULT_CONFIG, butler: { ...DEFAULT_CONFIG.butler, backend: 'codex' } }, { ...env, WALTER_CODEX_BIN: fakeBin('fake-codex.mjs') }, ['codex', 'butler']);
+    assert.deepEqual(codexOnly.config.adapters.codex.extraArgs, ['--json', '--sandbox', 'workspace-write', '--skip-git-repo-check']);
+    assert.deepEqual(codexOnly.config.butler.extraArgs, ['--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral']);
+    assert.equal(codexOnly.config.butler.systemPromptFlag ?? null, null);
     assert.deepEqual(DEFAULT_CONFIG.adapters.claude.extraArgs, [], '기본 설정 객체는 바꾸지 않는다');
 
     const out: string[] = [];

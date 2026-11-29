@@ -155,7 +155,7 @@ export function ctxFor(state: GoalState, purpose: ButlerPurpose, extra: Partial<
       { id: 'codex', probe: { available: false, version: null, detail: 'ENOENT' } },
     ],
     repo: { isGit: false, head: null, branch: null, dirty: false },
-    attachments: [], observation: null, facts: null, digest: [],
+    attachments: [], observation: null, facts: null, digest: [], files: '',
     ...extra,
   };
 }

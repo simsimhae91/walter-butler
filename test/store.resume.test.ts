@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
+import { intent } from '../src/butlers/index.js';
 import { main } from '../src/cli.js';
 import { cleanupStaleWorkers } from '../src/orchestrator.js';
 import { reduce } from '../src/orchestrator/reducer.js';
@@ -10,7 +11,7 @@ import { CorruptError, Store } from '../src/store.js';
 import type { GoalState, WalterEvent } from '../src/types.js';
 import { LockedError } from '../src/util/fsx.js';
 import { isAlive } from '../src/util/proc.js';
-import { at, created, finished, fx, harness, progress, reported, rm, tmpDir } from './helpers/tmp.js';
+import { at, created, ctxFor, finished, fx, harness, progress, reported, rm, tmpDir } from './helpers/tmp.js';
 
 /** 이벤트를 차례로 리듀서에 넣어 저장소에 적는다. 각 seq 시점의 상태를 돌려준다. */
 function write(store: Store, events: Array<WalterEvent | ((state: GoalState) => WalterEvent)>, from: GoalState | null = null): GoalState[] {
@@ -298,6 +299,66 @@ test('남은 수행원 정리: 명령줄에 이 목표 id가 보일 때만 끝�
     assert.ok(!fs.existsSync(pidFile), '죽은 pid 파일은 치운다');
   } finally {
     try { process.kill(-(child.pid as number), 'SIGKILL'); } catch { /* 이미 끝남 */ }
+    rm(root);
+  }
+});
+
+test('잘린 꼬리 뒤의 approve: 먼저 복구한 다음 덧붙인다(반쪽 줄에 새 이벤트를 이어 붙이지 않는다)', async () => {
+  const h = harness({}, { git: false });
+  try {
+    h.orch.store.init();
+    const brief = intent.validate(fx('brief-question'), ctxFor(reduce(null, goalEvent(h.repo)).state, 'brief'));
+    const states = write(h.orch.store, [goalEvent(h.repo), reported('intent', 'brief', brief)]);
+    const asked = states[1] as GoalState;
+    assert.equal(asked.phase, 'AWAITING_OWNER');
+    const file = h.orch.store.goalFile(GOAL, 'events.jsonl');
+    const half = '{"seq":3,"at":"2026-11-29T08:10:00.000Z","event":{"type":"OWNER_ANSW';
+    fs.appendFileSync(file, half); // 답을 적다가 죽었다
+    if (asked.pendingQuestion) h.orch.store.writeQuestion(GOAL, asked.pendingQuestion); // 엔진이 남겼을 질문 카드
+
+    const answered = await h.orch.answer(asked.pendingQuestion?.id ?? '', '1', null);
+    assert.equal(answered.state.phase, 'INTAKE');
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.deepEqual(lines.map((line) => line.seq), [1, 2, 3]);
+    assert.equal(lines[2].event.type, 'OWNER_ANSWERED');
+    assert.equal(fs.readFileSync(h.orch.store.goalFile(GOAL, 'events.recovered.jsonl'), 'utf8'), `${half}\n`);
+    assert.doesNotThrow(() => new Store(h.repo).recover(GOAL, at(500)));
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('append는 마지막 줄이 줄바꿈으로 끝나지 않은 로그에는 쓰지 않는다', () => {
+  const root = tmpDir();
+  try {
+    const store = new Store(root);
+    store.init();
+    const states = write(store, TEN(root).slice(0, 2));
+    const file = store.goalFile(GOAL, 'events.jsonl');
+    fs.appendFileSync(file, '{"seq":3,"at"');
+    const before = fs.readFileSync(file, 'utf8');
+    const next = reduce(states[1] as GoalState, reported('strategy', 'plan', fx('plan')));
+    assert.throws(() => new Store(root).append(reported('strategy', 'plan', fx('plan')), next.state, next.effects), /잘려 있습니다/);
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  } finally {
+    rm(root);
+  }
+});
+
+test('잠금은 원자적으로 잡는다: 이미 있는 잠금 파일을 덮어쓰며 둘이 함께 들어가지 않는다', () => {
+  const root = tmpDir();
+  try {
+    const store = new Store(root);
+    store.init();
+    write(store, TEN(root).slice(0, 2));
+    const release = store.lock(GOAL, at(1));
+    assert.throws(() => new Store(root).lock(GOAL, at(2)), LockedError);
+    assert.throws(() => store.lock(GOAL, at(3)), LockedError);
+    release();
+    const again = new Store(root).lock(GOAL, at(4));
+    again();
+    assert.ok(!fs.existsSync(store.goalFile(GOAL, '.lock')));
+  } finally {
     rm(root);
   }
 });

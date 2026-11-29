@@ -156,3 +156,20 @@ test('CLI: run → retro --feedback이 프로세스를 넘어 이어지고, 인�
     rm(root);
   }
 });
+
+test('피드백 회고가 실패하면: 코드 4로 알리되, 끝난 목표와 그 보고서는 그대로 둔다', async () => {
+  const h = harness(goalQueues(1, [fx('retro')])); // 피드백용 응답이 없어 7번 집사 호출이 실패한다
+  try {
+    const done = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    const report = fs.readFileSync(done.state.reportPath, 'utf8');
+    const profile = fs.readFileSync(done.state.profilePath, 'utf8');
+    const failed = await h.orch.feedback(FEEDBACK);
+    assert.equal(failed.code, 4);
+    assert.equal(failed.state.phase, 'DONE');
+    assert.equal(fs.readFileSync(done.state.reportPath, 'utf8'), report, '완료 보고서를 BLOCKED 보고서로 덮어쓰지 않는다');
+    assert.equal(fs.readFileSync(done.state.profilePath, 'utf8'), profile);
+    assert.ok(h.out.some((line) => line.includes('피드백을 반영하지 못했습니다')));
+  } finally {
+    h.cleanup();
+  }
+});

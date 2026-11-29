@@ -77,6 +77,32 @@ export function branchCommitCount(repoPath: string, branch: string): number | nu
   return res.ok && /^\d+$/.test(res.out) ? Number(res.out) : null;
 }
 
+/** 저장소에 무엇이 있는지 집사에게 보여 줄 파일 목록. git이면 추적+미추적(무시 제외), 아니면 얕게 훑는다. */
+export function listRepoFiles(dir: string, max = 150): string {
+  let files: string[] = [];
+  if (isRepoRoot(dir)) {
+    const res = git(dir, ['ls-files', '--cached', '--others', '--exclude-standard']);
+    files = res.ok && res.out ? res.out.split('\n').filter(Boolean) : [];
+  } else {
+    const skip = new Set(['.git', '.walter', 'node_modules', 'dist', '.DS_Store']);
+    const walk = (current: string, depth: number): void => {
+      if (files.length > max * 4 || depth > 3) return;
+      let entries: fs.Dirent[] = [];
+      try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        if (skip.has(entry.name)) continue;
+        const full = path.join(current, entry.name);
+        if (entry.isDirectory()) walk(full, depth + 1);
+        else files.push(path.relative(dir, full));
+      }
+    };
+    walk(dir, 0);
+  }
+  files = files.filter((f) => !f.startsWith('.walter/')).sort();
+  const shown = files.slice(0, max);
+  return files.length > max ? `${shown.join('\n')}\n[외 ${files.length - max}개 생략]` : shown.join('\n');
+}
+
 export interface RepoSnapshot { isGit: boolean; head: string | null; branch: string | null; dirty: boolean }
 
 export function repoSnapshot(dir: string): RepoSnapshot {

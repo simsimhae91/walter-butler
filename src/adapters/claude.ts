@@ -94,9 +94,14 @@ export class ClaudeAdapter implements WorkerAdapter {
     return order.prompt;
   }
 
+  /** 엔진이 죽은 뒤 남은 프로세스가 이 목표의 것인지 명령줄로 알아볼 수 있게 붙이는 표식. */
+  protected tag(order: WorkerOrder): string {
+    return `[walter ${order.goalId} ${order.runId}]`;
+  }
+
   /** 세션이 있으면 --resume + 지시문, 없으면 지시서 + 로그 꼬리 + 지시문으로 새 세션. */
   protected steerPrompt(order: WorkerOrder, message: string, sessionId: string | null, logTail: string): string {
-    if (sessionId) return message;
+    if (sessionId) return `${message}\n\n${this.tag(order)}`;
     return `${order.prompt}\n\n## 지금까지의 로그(꼬리)\n${logTail || '(없음)'}\n\n## 새 지시\n${message}`;
   }
 

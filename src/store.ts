@@ -27,7 +27,7 @@ export const PROFILE_SKELETON = `# 주인 프로파일
 `;
 
 export const DEFAULT_CONFIG: WalterConfig = {
-  butler: { backend: 'claude', model: null, extraArgs: [], timeoutMs: 120000 },
+  butler: { backend: 'claude', model: null, extraArgs: [], timeoutMs: 300000, systemPromptFlag: null },
   adapters: {
     claude: { bin: null, extraArgs: [] },
     codex: { bin: null, extraArgs: [] },
@@ -44,6 +44,25 @@ export const SECTION_HEADINGS: Record<ProfileSection, string> = {
 };
 
 const PLACEHOLDER = '- (없음)';
+
+/** 비어 있거나 줄바꿈으로 끝나면 true. 반쪽 줄 뒤에 새 이벤트를 이어 붙이지 않기 위한 확인이다. */
+function endsWithNewline(file: string): boolean {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    return true;
+  }
+  try {
+    const { size } = fs.fstatSync(fd);
+    if (size === 0) return true;
+    const last = Buffer.alloc(1);
+    fs.readSync(fd, last, 0, 1, size - 1);
+    return last[0] === 0x0a;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 export class CorruptError extends Error {
   constructor(message: string) {
@@ -132,8 +151,12 @@ export class Store {
     if (state.seq !== last + 1) {
       throw new CorruptError(`seq가 이어지지 않습니다: 로그 마지막 ${last}, 쓰려는 값 ${state.seq} (${this.goalFile(goalId, 'events.jsonl')})`);
     }
+    const file = this.goalFile(goalId, 'events.jsonl');
+    if (!endsWithNewline(file)) {
+      throw new CorruptError(`이벤트 로그 마지막 줄이 잘려 있습니다 (${file}). walter resume으로 복구한 뒤 다시 시도하세요`);
+    }
     const line: EventLine = { seq: state.seq, at: event.at, event, effects };
-    appendLine(this.goalFile(goalId, 'events.jsonl'), JSON.stringify(line));
+    appendLine(file, JSON.stringify(line));
     this.lastSeq.set(goalId, state.seq);
     this.writeSnapshot(state);
   }

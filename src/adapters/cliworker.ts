@@ -48,6 +48,7 @@ export class CliWorkerHandle implements WorkerHandle {
   private proc: Spawned | null = null;
   private pendingRestart: string[] | null = null;
   private relaunched: (() => void) | null = null;
+  private relaunchError: Error | null = null;
   private stopping = false;
   private aborted = false;
   private finished = false;
@@ -99,6 +100,12 @@ export class CliWorkerHandle implements WorkerHandle {
     this.push({ kind: 'text', at: this.at(), text: `[walter] 지시 전달, 수행원을 다시 띄웁니다: ${message}` });
     await proc.kill(this.spec.graceMs);
     await relaunched;
+    const failed = this.relaunchError;
+    if (failed) {
+      // 다시 띄우지 못했다: 정상 종료로 넘기지 않고 엔진에 알린다(WORKER_ERROR → BLOCKED)
+      this.relaunchError = null;
+      throw new Error(`수행원을 다시 띄우지 못했습니다: ${failed.message}`);
+    }
   }
 
   async stop(reason: 'abort' | 'owner' | 'budget' | 'done'): Promise<void> {
@@ -165,6 +172,8 @@ export class CliWorkerHandle implements WorkerHandle {
         if (this.stopping) void this.proc?.kill(this.spec.graceMs);
         return;
       } catch (err) {
+        this.relaunchError = err as Error;
+        this.aborted = true; // 우리가 끊었고 다시 잇지 못한 실행이다
         this.push({ kind: 'error', at: this.at(), message: `다시 띄우지 못함: ${(err as Error).message}` });
       }
     }

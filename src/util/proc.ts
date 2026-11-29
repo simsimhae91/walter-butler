@@ -21,6 +21,12 @@ export interface CaptureOptions {
   maxBytes?: number;
 }
 
+/**
+ * 자식이 끝난 뒤 출력 파이프가 닫히기를 기다리는 시간.
+ * 자식이 남긴 손자 프로세스가 파이프를 쥐고 있으면 'close'가 영영 오지 않으므로, 이만큼만 기다리고 끝난 것으로 본다.
+ */
+const DRAIN_MS = 1000;
+
 /** 짧은 명령을 끝까지 돌려 출력을 모은다. 던지지 않는다. */
 export function capture(bin: string, args: string[], opts: CaptureOptions = {}): Promise<CaptureResult> {
   return new Promise((resolve) => {
@@ -50,6 +56,9 @@ export function capture(bin: string, args: string[], opts: CaptureOptions = {}):
     child.stderr?.on('data', (chunk: Buffer) => { if (stderr.length < max) stderr += chunk.toString('utf8'); });
     child.on('error', (err) => finish({ code: null, signal: null, stdout, stderr, error: err.message, timedOut }));
     child.on('close', (code, signal) => finish({ code, signal, stdout, stderr, error: null, timedOut }));
+    child.on('exit', (code, signal) => {
+      setTimeout(() => finish({ code, signal, stdout, stderr, error: null, timedOut }), DRAIN_MS);
+    });
   });
 }
 
@@ -171,11 +180,25 @@ export function spawnLogged(opts: SpawnLoggedOptions): Promise<Spawned> {
     let errRest = '';
     const signals: string[] = [];
     const exited = new Promise<{ code: number | null; signal: string | null }>((done) => {
-      child.on('close', (code, signal) => {
+      let drain: NodeJS.Timeout | undefined;
+      const settle = (code: number | null, signal: string | null): void => {
+        if (exitedFlag) return;
         exitedFlag = true;
+        if (drain) clearTimeout(drain);
         if (outRest.trim()) opts.onLine(outRest);
         if (errRest.trim()) opts.onErrLine?.(errRest);
         done({ code, signal });
+      };
+      child.on('close', (code, signal) => settle(code, signal));
+      child.on('exit', (code, signal) => {
+        // 보통은 곧바로 'close'가 온다. 손자 프로세스가 파이프를 쥐고 있어 오지 않으면,
+        // 같은 그룹에 남은 것을 끝내고 파이프를 끊은 뒤 종료로 처리한다(끝없이 기다리지 않는다).
+        drain = setTimeout(() => {
+          if (child.pid) killGroup(child.pid, 'SIGTERM');
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          settle(code, signal);
+        }, DRAIN_MS);
       });
     });
     child.stdout?.on('data', (chunk: Buffer) => {

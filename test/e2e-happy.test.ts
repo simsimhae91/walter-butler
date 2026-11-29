@@ -70,6 +70,16 @@ test('모든 집사 호출에 주인 프로파일과 브리프가 인라인된�
     assert.match(h.runner.callsFor('intent')[0]?.userMessage ?? '', /결과 보고는 결론부터, 근거는 그다음\./);
     assert.match(h.runner.callsFor('intent')[0]?.userMessage ?? '', /mock: 설치됨/);
     assert.match(h.runner.callsFor('strategy')[0]?.userMessage ?? '', /c1: `node todo\.mjs add 우유`/);
+    // 집사는 walter의 작업 방식과 저장소에 무엇이 있는지를 안다(모르면 "커밋하지 말 것" 같은 지시를 지어낸다)
+    for (const role of ['intent', 'strategy', 'redteam', 'gate'] as const) {
+      const message = h.runner.callsFor(role)[0]?.userMessage ?? '';
+      assert.match(message, /## 작업 방식\n- 작업은 격리된 git worktree에서 한다/, `${role}: 작업 방식`);
+      assert.match(message, /수행원은 변경을 이 작업 브랜치에 커밋으로 남긴다/, `${role}: 커밋 규칙`);
+    }
+    const intentMessage = h.runner.callsFor('intent')[0]?.userMessage ?? '';
+    assert.match(intentMessage, /## 저장소 파일 \(1개\)\nREADME\.md/);
+    assert.match(intentMessage, new RegExp(`실행 환경: ${process.platform}, node ${process.version}`));
+    assert.match(h.runner.callsFor('strategy')[0]?.userMessage ?? '', /## 저장소 파일 \(1개\)\nREADME\.md/);
     const gateCall = h.runner.callsFor('gate')[1]?.userMessage ?? '';
     assert.match(gateCall, /m2\.d1: todo\.mjs가 add·list·done 명령을 받는다/);
     assert.match(gateCall, /c2: /);
@@ -90,6 +100,7 @@ test('git 저장소가 아니면 제자리에서 작업하고 커밋 없이도 �
     assert.ok(fs.existsSync(path.join(h.repo, 'todo.mjs')));
     assert.deepEqual(state.completed.map((c) => c.commits.length), [0, 0]);
     assert.match(fs.readFileSync(state.reportPath, 'utf8'), /git 브랜치 없음/);
+    assert.match(h.runner.callsFor('strategy')[0]?.userMessage ?? '', /## 작업 방식\n- git 저장소가 아니다: 수행원은 이 폴더에 파일을 직접 쓰고 커밋은 만들지 않는다/);
   } finally {
     h.cleanup();
   }

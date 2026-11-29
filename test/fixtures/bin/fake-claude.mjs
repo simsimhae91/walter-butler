@@ -6,8 +6,9 @@
 //   FAKE_IGNORE_TERM=1  SIGTERM을 무시한다
 //   FAKE_SZ=1           .sz/log 3줄과 .sz/contract.json을 쓴다
 //   FAKE_EXIT=N         종료 코드
+//   FAKE_ORPHAN=<파일>  출력 파이프를 물려받은 손자 프로세스를 남기고(새 세션), 그 pid를 파일에 적는다
 //   FAKE_BUTLER_REPLY_FILE / FAKE_BUTLER_EXIT / FAKE_BUTLER_SLEEP_MS   --output-format json(집사 두뇌) 모드
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
@@ -19,7 +20,16 @@ if (argv.includes('--version')) {
   process.exit(0);
 }
 if (argv.includes('--help')) {
-  console.log('  --permission-mode <mode>  (choices: "acceptEdits", "plan")\n  --tools <tools...>  "" for none\n  -r, --resume [value]');
+  console.log([
+    '  --permission-mode <mode>  (choices: "acceptEdits", "plan")',
+    '  --tools <tools...>  "" for none',
+    '  --strict-mcp-config',
+    '  --disable-slash-commands',
+    '  --setting-sources <sources>  (user, project, local)',
+    '  --no-session-persistence',
+    '  --system-prompt <prompt>',
+    '  -r, --resume [value]',
+  ].join('\n'));
   process.exit(0);
 }
 
@@ -61,6 +71,11 @@ if (env.FAKE_COMMIT) {
 }
 emit({ type: 'user', message: { content: [{ type: 'tool_result', content: 'tests 2, pass 2, fail 0' }] } });
 emit({ type: 'mystery', payload: 42 });
+if (env.FAKE_ORPHAN) {
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
+  writeFileSync(env.FAKE_ORPHAN, String(child.pid));
+  child.unref();
+}
 
 if (env.FAKE_HANG && (!resume || env.FAKE_HANG === 'always')) await sleep(600000);
 if (env.FAKE_IGNORE_TERM) await sleep(600000);

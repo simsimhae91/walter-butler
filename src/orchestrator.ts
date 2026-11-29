@@ -98,6 +98,7 @@ export class Orchestrator {
       bin: binFor(backend, { env: this.env, config: config.adapters[backend] }),
       model: config.butler.model,
       extraArgs: config.butler.extraArgs,
+      systemPromptFlag: config.butler.systemPromptFlag ?? null,
       cwd: fs.existsSync(workdir) ? workdir : this.store.repoPath,
       env: this.env,
     });
@@ -199,25 +200,33 @@ export class Orchestrator {
     if (!id) throw new UsageError(`이어갈 목표가 없습니다 (${this.store.root}). 먼저 walter run "<요청>"`);
     if (!fs.existsSync(this.store.goalFile(id, 'events.jsonl'))) throw new UsageError(`목표 ${id}를 찾지 못했습니다 (${this.store.goalDir(id)})`);
     return this.locked(id, async () => {
-      // 점진적 복구: 스냅샷 + 그 뒤 이벤트 재생. 로그가 잘렸으면 추측으로 잇지 않는다(§11.2).
-      const recovered = this.store.recover(id, this.now());
-      for (const note of recovered.notes) this.out(`${tag('recover')}${note}`);
-      const state = recovered.state;
       await cleanupStaleWorkers(this.store, id, this.out);
-      const engine = this.build(state, id, state.butlerBackend, state.workers, state.workdir);
-      for (const effect of recovered.effects) await engine.effects.run(effect, state);
+      const { state, engine, asked } = await this.open(id);
       if (state.phase === 'DONE') {
         this.out(`${tag('done')}이미 끝난 목표입니다 · ${state.reportPath}`);
         return { code: 0, state };
       }
       if (state.phase === 'AWAITING_OWNER') {
-        if (recovered.effects.length === 0) for (const question of this.openQuestions(state)) this.out(renderQuestionCard(question));
+        if (!asked) for (const question of this.openQuestions(state)) this.out(renderQuestionCard(question));
         return { code: 3, state };
       }
       this.out(`${tag('resume')}goal ${id} · ${state.phase}에서 이어 갑니다`);
       const code = await engine.run([{ type: 'OWNER_RESUME', at: this.now() }]);
       return { code, state: engine.state as GoalState };
     });
+  }
+
+  /**
+   * 목표를 연다. 항상 복구부터 한다: 스냅샷 + 그 뒤 이벤트 재생, 잘린 마지막 줄은 보존해 옮긴다(§11.2).
+   * 그래야 어떤 명령(approve, retro, resume)도 반쪽 줄 뒤에 새 이벤트를 이어 붙이지 않는다.
+   */
+  private async open(id: string): Promise<{ state: GoalState; engine: Engine; asked: boolean }> {
+    const recovered = this.store.recover(id, this.now());
+    for (const note of recovered.notes) this.out(`${tag('recover')}${note}`);
+    const state = recovered.state;
+    const engine = this.build(state, id, state.butlerBackend, state.workers, state.workdir);
+    for (const effect of recovered.effects) await engine.effects.run(effect, state); // 복구가 올린 질문 카드
+    return { state, engine, asked: recovered.effects.length > 0 };
   }
 
   openQuestions(state: GoalState): OwnerQuestion[] {
@@ -232,7 +241,7 @@ export class Orchestrator {
     });
     if (!id) throw new UsageError(`열려 있는 질문이 아닙니다: ${questionId} (walter status로 확인)`);
     return this.locked(id, async () => {
-      const state = this.load(id);
+      const { state, engine } = await this.open(id);
       const question = this.openQuestions(state).find((q) => q.id === questionId);
       if (state.phase !== 'AWAITING_OWNER' || !question) throw new UsageError(`열려 있는 질문이 아닙니다: ${questionId}`);
       if (choiceId !== null && !question.options.some((option) => option.id === choiceId)) {
@@ -247,7 +256,6 @@ export class Orchestrator {
       }
       const chosen = choiceId ?? question.defaultOptionId;
       this.store.answerQuestion(id, questionId, chosen, note);
-      const engine = this.build(state, id, state.butlerBackend, state.workers, state.workdir);
       await engine.dispatch({ type: 'OWNER_ANSWERED', at: this.now(), questionId, choiceId: chosen, note }, !o.resume);
       const after = engine.state as GoalState;
       if (after.phase === 'AWAITING_OWNER') {
@@ -281,12 +289,17 @@ export class Orchestrator {
     if (!text.trim()) throw new UsageError('피드백이 비어 있습니다');
     const id = this.requireGoal(goalId);
     return this.locked(id, async () => {
-      const state = this.load(id);
+      const { state, engine } = await this.open(id);
       if (state.phase !== 'DONE') throw new UsageError(`피드백은 끝난 목표에만 붙일 수 있습니다 (지금 ${state.phase})`);
       this.out(`${butlerTag('retro')}피드백 접수: ${text}`);
-      const engine = this.build(state, id, state.butlerBackend, state.workers, state.workdir);
       const code = await engine.run([{ type: 'OWNER_FEEDBACK', at: this.now(), text }]);
-      return { code, state: engine.state as GoalState };
+      const after = engine.state as GoalState;
+      if (after.phase === 'DONE' && after.blockedReason) {
+        // 끝난 목표는 끝난 그대로 둔다. 피드백만 반영되지 않았다.
+        this.out(`${butlerTag('retro')}피드백을 반영하지 못했습니다: ${after.blockedReason}. 다시 시도하려면 같은 명령을 한 번 더 실행하세요`);
+        return { code: 4, state: after };
+      }
+      return { code, state: after };
     });
   }
 

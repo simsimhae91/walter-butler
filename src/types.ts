@@ -250,7 +250,7 @@ export const DEFAULT_LIMITS: Limits = {
 
 export type ButlerBackend = 'claude' | 'codex' | 'mock';
 
-export interface RunRef { runId: string; worker: WorkerId; milestoneId: string }
+export interface RunRef { runId: string; worker: WorkerId; milestoneId: string; reason?: WorkerOrder['reason'] }
 
 /** 추가: 게이트를 지난 마일스톤 기록(리포트·회고·재계획 맥락용). */
 export interface CompletedMilestone {
@@ -321,6 +321,8 @@ export interface GoalState {
   inboxCursor: number;            // owner-inbox.jsonl에서 소비한 줄 수
   budgetStartedAt: string;        // 주인 대기 시간을 뺀 시간 상한 기준점
   runStartedAt: string | null;
+  runStarted: boolean;            // 지금 실행(currentRun)의 수행원이 실제로 떴는가
+  pendingReason: WorkerOrder['reason'] | null;   // 띄우지 못하고 멈춘 실행의 사유(다시 낼 때 그대로 쓴다)
 }
 
 // ── 이벤트 / 효과 ─────────────────────────────────────
@@ -350,6 +352,8 @@ export type WalterEvent =
   | { type: 'WORKER_FINISHED'; at: string; runId: string; result: WorkerResult }
   | { type: 'TICK'; at: string }
   | { type: 'OWNER_RESUME'; at: string }
+  // 추가: 수행원이 실제로 떴다. 이 뒤에 죽었다면 다시 낼 때는 '재시도'다.
+  | { type: 'WORKER_STARTED'; at: string; runId: string }
   // 추가: 수행원을 띄우지 못했다(probe 실패·실행 예외). BUTLER_FAILED가 아니라 BLOCKED로 간다(§7.3).
   | { type: 'WORKER_ERROR'; at: string; worker: WorkerId; detail: string }
   // 추가: 복구 중 이벤트 로그 마지막 줄이 잘려 있었다(§11.2-3).
@@ -379,7 +383,10 @@ export interface AdapterConfig {
 }
 
 export interface WalterConfig {
-  butler: { backend: ButlerBackend; model: string | null; extraArgs: string[]; timeoutMs: number };
+  butler: {
+    backend: ButlerBackend; model: string | null; extraArgs: string[]; timeoutMs: number;
+    systemPromptFlag?: string | null;   // 있으면 집사 시스템 프롬프트를 이 플래그로 따로 넘긴다(claude의 --system-prompt)
+  };
   adapters: { claude: AdapterConfig; codex: AdapterConfig; sz: AdapterConfig };
   limits: Partial<Limits>;
 }

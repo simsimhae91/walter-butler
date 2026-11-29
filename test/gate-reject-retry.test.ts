@@ -83,6 +83,20 @@ test('반려 상한을 넘으면 주인에게 묻고(코드 3), "받아들인다
     assert.match(question?.question ?? '', /m2 .* 2번 반려됐습니다\(상한 1회\)/);
     assert.deepEqual(question?.evidence, ['c1 증거 없음: add 뒤 list 출력이 로그에 없다']);
 
+    // approve만 하고(수행원은 아직 안 뜸) 따로 resume해도, "재작업"은 재작업으로 나간다
+    const other = harness(queues([fx('gate-pass-m1'), fx('gate-reject-m2'), fx('gate-reject-m2'), fx('gate-pass-m2')], 4));
+    try {
+      const asked = await other.orch.start('간단한 할 일 앱 CLI를 만들어줘', { ...START, limits: { pollIntervalMs: 1000, maxGateRejects: 1 } });
+      await other.orch.answer(asked.state.pendingQuestion?.id ?? '', '1', null);
+      const resumed = await other.orch.resume();
+      assert.equal(resumed.code, 0);
+      const last = other.adapter.starts.at(-1);
+      assert.deepEqual([last?.milestoneId, last?.reason, last?.attempt], ['m2', 'rework', 3]);
+      assert.match(last?.prompt ?? '', /이전 결과가 문지기에게 반려되었다/);
+      assert.ok(!(last?.prompt ?? '').includes('이전 시도가 중간에 멈췄다'));
+    } finally {
+      other.cleanup();
+    }
     const done = await h.orch.answer(question?.id ?? '', '2', '이번엔 이대로', { resume: true });
     assert.equal(done.code, 0);
     assert.equal(done.state.phase, 'DONE');

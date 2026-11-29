@@ -140,7 +140,7 @@ test('수행원을 못 띄우면 BUTLER_FAILED가 아니라 BLOCKED, 사유에 p
   assert.match(failed.state.blockedReason ?? '', /ENOENT/);
   assert.equal(failed.state.resumeTo, 'RUNNING');
   const resumed = reduce(failed.state, { type: 'OWNER_RESUME', at: at(50) });
-  assert.deepEqual(resumed.effects.map((e) => (e.kind === 'startWorker' ? e.reason : e.kind)), ['retry']);
+  assert.deepEqual(resumed.effects.map((e) => (e.kind === 'startWorker' ? e.reason : e.kind)), ['work'], '한 번도 뜨지 못한 실행은 "재시도"가 아니라 원래 사유로 다시 낸다');
 });
 
 test('게이트 PASS: 다음 마일스톤으로 넘어가며 카운터를 초기화하고, 마지막이면 회고 → DONE', () => {
@@ -154,6 +154,8 @@ test('게이트 PASS: 다음 마일스톤으로 넘어가며 카운터를 초기
   assert.deepEqual([next.state.attempt, next.state.steers, next.state.gateRejects, next.state.aborts], [1, 0, 0, 0]);
   assert.deepEqual(kinds(next.effects), ['writeReport', 'startWorker']);
   assert.equal(next.state.completed.length, 1);
+  assert.equal(next.state.gate, null, '지난 마일스톤의 게이트 판정은 다음 마일스톤으로 새지 않는다');
+  assert.equal(next.state.completed[0]?.gate?.verdict, 'PASS');
   const last = feed([finished(next.state, 30), reported('redteam', 'post', fx('redteam-post-pass'), 31), reported('gate', 'milestone', fx('gate-pass-m2'), 32)], next.state);
   assert.equal(last.state.phase, 'RETRO');
   assert.deepEqual(last.effects, [{ kind: 'writeReport', scope: 'final' }, { kind: 'invokeButler', role: 'retro', purpose: 'retro' }]);
@@ -178,6 +180,11 @@ test('게이트 REJECT: 상한 안에서는 재작업, 상한을 넘으면 주�
   assert.equal(second.state.phase, 'AWAITING_OWNER');
   assert.equal(second.state.pendingQuestion?.kind, 'gate');
   assert.deepEqual(second.state.pendingQuestion?.options.map((o) => o.action), ['rework', 'accept', 'stop']);
+  // "한 번 더"는 딱 그 한 번이다: 다시 반려되면 또 묻는다(상한을 슬쩍 늘리지 않는다)
+  const once = reduce(second.state, { type: 'OWNER_ANSWERED', at: at(90), questionId: second.state.pendingQuestion?.id ?? '', choiceId: '1', note: null });
+  assert.deepEqual([once.state.phase, once.state.gateRejects, once.state.attempt], ['RUNNING', 1, 3]);
+  const third = feed([finished(once.state, 100), reported('redteam', 'post', fx('redteam-post-pass'), 101), reported('gate', 'milestone', reject, 102)], once.state);
+  assert.equal(third.state.phase, 'AWAITING_OWNER');
   const accepted = reduce(second.state, { type: 'OWNER_ANSWERED', at: at(90), questionId: second.state.pendingQuestion?.id ?? '', choiceId: '2', note: null });
   assert.equal(accepted.state.completed[0]?.acceptedByOwner, true);
   assert.equal(accepted.state.milestoneIndex, 1);
@@ -217,4 +224,45 @@ test('시도 상한에 걸린 질문: 반려 뒤라면 "다시 검수"가 아니
   post = feed([finished(post), reported('redteam', 'post', fx('redteam-post-warn'), 21)], post).state;
   const fix = reduce(post, reported('arbiter', 'post', fx('arbiter-order-fix'), 22));
   assert.deepEqual(fix.state.pendingQuestion?.options.map((o) => o.action), ['fix', 'toGate', 'stop']);
+});
+
+test('정해졌지만 아직 뜨지 못한 실행: resume은 같은 실행을 원래 사유로 다시 내고, 뜬 뒤라면 재시도로 낸다', () => {
+  const state = runningState();
+  assert.equal(state.runStarted, false);
+  const again = reduce(state, { type: 'OWNER_RESUME', at: at(50) });
+  assert.deepEqual(again.effects, [{ kind: 'startWorker', milestoneId: 'm1', reason: 'work', runId: 'r0004-m1-work' }]);
+  assert.equal(again.state.currentRun?.runId, 'r0004-m1-work');
+
+  const started = reduce(state, { type: 'WORKER_STARTED', at: at(5), runId: 'r0004-m1-work' });
+  assert.equal(started.state.runStarted, true);
+  assert.deepEqual(started.effects, []);
+  const retry = reduce(started.state, { type: 'OWNER_RESUME', at: at(50) });
+  assert.deepEqual(retry.effects.map((e) => (e.kind === 'startWorker' ? e.reason : e.kind)), ['retry']);
+  assert.notEqual(retry.state.currentRun?.runId, 'r0004-m1-work');
+  assert.throws(() => reduce(state, { type: 'WORKER_STARTED', at: at(5), runId: 'r9999-m1-work' }), IllegalTransitionError);
+  // 진행 보고가 왔다면 뜬 것이다(WORKER_STARTED를 못 남기고 죽은 경우)
+  assert.equal(reduce(state, progress(state, { lines: 1 })).state.runStarted, true);
+});
+
+test('집사 실패: 피드백 회고가 실패해도 끝난 목표는 DONE으로 남고, 멈춰 있는 목표에서는 정의되지 않은 전이다', () => {
+  let state = runningState();
+  state = feed([
+    finished(state), reported('redteam', 'post', fx('redteam-post-pass'), 21), reported('gate', 'milestone', fx('gate-pass-m1'), 22),
+  ], state).state;
+  state = feed([
+    finished(state, 30), reported('redteam', 'post', fx('redteam-post-pass'), 31), reported('gate', 'milestone', fx('gate-pass-m2'), 32),
+    reported('retro', 'retro', fx('retro'), 33),
+  ], state).state;
+  assert.equal(state.phase, 'DONE');
+  const failed = feed([
+    { type: 'OWNER_FEEDBACK', at: at(99), text: '이건 빼줘: 콘솔 로그' },
+    { type: 'BUTLER_FAILED', at: at(100), role: 'retro', purpose: 'feedback', error: '응답 없음' },
+  ], state);
+  assert.equal(failed.state.phase, 'DONE', '이미 끝난 일을 BLOCKED로 뒤집지 않는다');
+  assert.match(failed.state.blockedReason ?? '', /retro/);
+  assert.deepEqual(failed.effects, [{ kind: 'finish', code: 4 }], '완료 보고서를 덮어쓰지 않는다');
+  assert.deepEqual(failed.state.ownerFeedback, ['이건 빼줘: 콘솔 로그']);
+  const retried = reduce(failed.state, { type: 'OWNER_FEEDBACK', at: at(200), text: '다시' });
+  assert.equal(retried.state.blockedReason, null);
+  assert.throws(() => reduce(state, { type: 'BUTLER_FAILED', at: at(100), role: 'retro', purpose: 'feedback', error: 'x' }), IllegalTransitionError);
 });

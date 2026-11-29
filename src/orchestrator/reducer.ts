@@ -56,7 +56,8 @@ function launch(state: GoalState, reason: WorkerOrder['reason'], before: Effect[
     state: {
       ...state,
       phase: 'RUNNING',
-      currentRun: { runId, worker: milestone.worker, milestoneId: milestone.id },
+      currentRun: { runId, worker: milestone.worker, milestoneId: milestone.id, reason },
+      runStarted: false, pendingReason: null,
       stallCount: 0, monitorRounds: 0, lastFilesTouched: 0, lastErrorSignature: null,
       lastProgressAt: null, runStartedAt: state.updatedAt,
       pendingQuestion: null, questionQueue: [], resumeTo: null, resumeEffect: null, blockedReason: null,
@@ -69,7 +70,7 @@ function launch(state: GoalState, reason: WorkerOrder['reason'], before: Effect[
 function beginMilestone(state: GoalState, index: number, before: Effect[] = []): ReduceResult {
   return launch({
     ...state, milestoneIndex: index, attempt: 1, gateRejects: 0, steers: 0, aborts: 0,
-    steerMessages: [], monitor: null, postRedteam: null, ruling: null,
+    steerMessages: [], monitor: null, postRedteam: null, ruling: null, gate: null,
   }, 'work', before);
 }
 
@@ -110,10 +111,12 @@ function ask(state: GoalState, questions: OwnerQuestion[], resumeTo: Phase, resu
 function block(state: GoalState, from: Phase, reason: string): ReduceResult {
   const keep = from === 'BLOCKED' || from === 'AWAITING_OWNER' || from === 'DONE';
   const effects: Effect[] = state.currentRun ? [stopWorker('abort')] : [];
+  // 한 번도 뜨지 못한 실행이었다면, 다시 낼 때 '재시도'가 아니라 원래 사유로 낸다
+  const pendingReason = state.currentRun && !state.runStarted ? state.currentRun.reason ?? null : null;
   return {
     state: {
       ...state, phase: 'BLOCKED', blockedReason: reason, resumeTo: keep ? state.resumeTo : from, resumeEffect: null,
-      pendingQuestion: null, questionQueue: [], currentRun: null,
+      pendingQuestion: null, questionQueue: [], currentRun: null, pendingReason,
     },
     effects: [...effects, { kind: 'writeReport', scope: 'blocked' }, { kind: 'finish', code: 4 }],
   };
@@ -127,7 +130,7 @@ function enter(state: GoalState, phase: Phase): ReduceResult {
     case 'PLAN': return at(butler('strategy', state.plan ? 'replan' : 'plan'));
     case 'PRE_REDTEAM': return at(butler('redteam', 'pre'));
     case 'ARBITRATE_PRE': return at(butler('arbiter', 'pre'));
-    case 'RUNNING': return launch(state, 'retry');
+    case 'RUNNING': return launch(state, state.pendingReason ?? 'retry');
     case 'POST_REDTEAM': return at(butler('redteam', 'post'));
     case 'ARBITRATE_POST': return at(butler('arbiter', 'post'));
     case 'GATE': return at(butler('gate', 'milestone'));
@@ -201,18 +204,6 @@ function advance(state: GoalState, acceptedByOwner: boolean): ReduceResult {
   };
 }
 
-/** 주인이 "한 번 더"를 골랐다: 상한에 걸린 카운터에 딱 1회의 여유를 준다. */
-function grace(state: GoalState): GoalState {
-  const { limits } = state;
-  return {
-    ...state,
-    steers: Math.min(state.steers, limits.maxSteersPerMilestone - 1),
-    aborts: Math.min(state.aborts, limits.maxAbortsPerMilestone - 1),
-    gateRejects: Math.min(state.gateRejects, limits.maxGateRejects - 1),
-    attempt: Math.min(state.attempt, limits.maxAttempts - 1),
-  };
-}
-
 // ── 단계별 처리 ───────────────────────────────────────
 
 function created(event: Extract<WalterEvent, { type: 'GOAL_CREATED' }>): ReduceResult {
@@ -235,7 +226,7 @@ function created(event: Extract<WalterEvent, { type: 'GOAL_CREATED' }>): ReduceR
     completed: [], lastRun: null, lastResult: null, retro: null, steerMessages: [], ownerFeedback: [],
     questionQueue: [], questionLog: [], conflictKeys: [], conflictRepeats: 0,
     lastFilesTouched: 0, lastErrorSignature: null, inboxCursor: 0,
-    budgetStartedAt: event.at, runStartedAt: null,
+    budgetStartedAt: event.at, runStartedAt: null, runStarted: false, pendingReason: null,
   };
   return { state, effects: [butler('intent', 'brief')] };
 }
@@ -309,7 +300,8 @@ function monitorReport(state: GoalState, event: WalterEvent, decision: MonitorDe
           effects: [{ kind: 'steerWorker', message }],
         };
       }
-      return ask(next, [engineQuestion(
+      // 카드가 "새 지시를 넣어 다시 띄운다"고 약속하므로, 그 지시는 지금 적어 둔다(다음 지시서에 들어간다)
+      return ask({ ...next, steerMessages: [...state.steerMessages, message] }, [engineQuestion(
         'monitor',
         `${milestone.id}에서 궤도 수정 지시를 ${state.steers}번 했는데 또 어긋났습니다. 계속 지시할까요?`,
         '지시 상한을 넘기려면 주인의 승인이 필요합니다. 수행원은 멈춰 두었습니다.',
@@ -356,8 +348,17 @@ function monitorReport(state: GoalState, event: WalterEvent, decision: MonitorDe
 function running(state: GoalState, event: WalterEvent): ReduceResult {
   const milestone = currentMilestone(state);
   switch (event.type) {
-    case 'OWNER_RESUME':
+    case 'OWNER_RESUME': {
+      // 엔진이 죽었다 살아났다. 수행원이 뜬 적이 있으면 재시도, 정해지기만 하고 아직 못 띄웠으면 같은 실행을 그대로 다시 낸다.
+      const run = state.currentRun;
+      if (run && !state.runStarted) {
+        return { state, effects: [{ kind: 'startWorker', milestoneId: run.milestoneId, reason: run.reason ?? 'work', runId: run.runId }] };
+      }
       return launch(state, 'retry');
+    }
+    case 'WORKER_STARTED':
+      if (event.runId !== state.currentRun?.runId) return illegal(state, event, `지금 실행(${state.currentRun?.runId ?? '없음'})이 아님`);
+      return { state: { ...state, runStarted: true }, effects: [] };
     case 'WORKER_PROGRESS': {
       if (event.runId !== state.currentRun?.runId) return illegal(state, event, `지금 실행(${state.currentRun?.runId ?? '없음'})의 보고가 아님`);
       const progressed = event.newCommits > 0 || event.newLines > 0 || event.filesTouched > state.lastFilesTouched;
@@ -365,7 +366,7 @@ function running(state: GoalState, event: WalterEvent): ReduceResult {
         && event.errorRepeats >= state.limits.errorRepeatThreshold
         && event.errorSignature !== state.lastErrorSignature;
       const seen: GoalState = {
-        ...state, lastFilesTouched: event.filesTouched,
+        ...state, lastFilesTouched: event.filesTouched, runStarted: true,
         lastErrorSignature: alarm ? event.errorSignature : state.lastErrorSignature,
       };
       if (progressed) {
@@ -512,7 +513,7 @@ function retro(state: GoalState, event: WalterEvent): ReduceResult {
 function done(state: GoalState, event: WalterEvent): ReduceResult {
   if (event.type !== 'OWNER_FEEDBACK') return illegal(state, event);
   return {
-    state: { ...state, phase: 'RETRO', ownerFeedback: [...state.ownerFeedback, event.text] },
+    state: { ...state, phase: 'RETRO', ownerFeedback: [...state.ownerFeedback, event.text], blockedReason: null },
     effects: [butler('retro', 'feedback')],
   };
 }
@@ -537,9 +538,10 @@ function route(state: GoalState, question: OwnerQuestion, choiceId: string | nul
       return enter(back, to);
     }
     case 'start': return beginMilestone(base, base.milestoneIndex);
-    case 'retry': return launch(grace(base), 'retry');
-    case 'rework': { const eased = grace(base); return launch({ ...eased, attempt: eased.attempt + 1 }, 'rework'); }
-    case 'fix': { const eased = grace(base); return launch({ ...eased, attempt: eased.attempt + 1 }, 'fix'); }
+    // "한 번 더"는 지금 이 한 번의 실행이다. 카운터는 건드리지 않으므로, 또 상한에 걸리면 또 묻는다.
+    case 'retry': return launch(base, 'retry');
+    case 'rework': return launch({ ...base, attempt: base.attempt + 1 }, 'rework');
+    case 'fix': return launch({ ...base, attempt: base.attempt + 1 }, 'fix');
     case 'replan': return { state: { ...base, phase: 'PLAN' }, effects: [butler('strategy', 'replan')] };
     case 'toGate': return { state: { ...base, phase: 'GATE' }, effects: [butler('gate', 'milestone')] };
     case 'accept': return advance(base, true);
@@ -591,7 +593,15 @@ export function reduce(state: GoalState | null, event: WalterEvent): ReduceResul
   };
 
   if (event.type === 'BUTLER_FAILED') {
-    return block(next, state.phase, `${event.role} 집사(${event.purpose}) 호출 실패: ${event.error}`);
+    if (state.phase === 'DONE' || state.phase === 'BLOCKED' || state.phase === 'AWAITING_OWNER') {
+      return illegal(state, event, '집사를 부르고 있지 않은 단계');
+    }
+    const why = `${event.role} 집사(${event.purpose}) 호출 실패: ${event.error}`;
+    // 이미 끝난 목표에 붙인 피드백 회고가 실패한 것이라면, 끝난 일을 BLOCKED로 뒤집지 않는다(완료 보고서도 그대로 둔다)
+    if (state.phase === 'RETRO' && state.retro !== null) {
+      return { state: { ...next, phase: 'DONE', blockedReason: why }, effects: [{ kind: 'finish', code: 4 }] };
+    }
+    return block(next, state.phase, why);
   }
 
   switch (state.phase) {

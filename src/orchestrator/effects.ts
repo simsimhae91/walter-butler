@@ -11,7 +11,9 @@ import type {
   ButlerReport, Effect, GoalState, Milestone, ProfileAddition, WalterEvent, WorkerAdapter, WorkerHandle,
   WorkerId, WorkerOrder, WorkerResult,
 } from '../types.js';
-import { branchCommitCount, commitsSince, diffStat, filesChangedSince, headCommit, isRepoRoot, repoSnapshot } from '../util/diff.js';
+import {
+  branchCommitCount, commitsSince, diffStat, filesChangedSince, headCommit, isRepoRoot, listRepoFiles, repoSnapshot,
+} from '../util/diff.js';
 import { atomicWrite, ensureDir, readText } from '../util/fsx.js';
 import { inlineFile, latestErrorRepeat, maskSecrets, tailClip } from '../util/inline.js';
 import type { Clock } from '../util/time.js';
@@ -156,7 +158,7 @@ export class Effects {
       case 'finish': {
         const elapsed = hhmm(this.deps.clock.now().getTime() - Date.parse(state.startedAt));
         if (effect.code === 0) this.deps.out(`${tag('done')}${elapsed} · ${state.reportPath}`);
-        else if (effect.code === 4) this.deps.out(`${tag('blocked')}${state.blockedReason ?? ''} · ${state.reportPath}`);
+        else if (effect.code === 4 && state.phase === 'BLOCKED') this.deps.out(`${tag('blocked')}${state.blockedReason ?? ''} · ${state.reportPath}`);
         return [];
       }
     }
@@ -191,6 +193,7 @@ export class Effects {
       observation: effect.role === 'monitor' ? this.observation(state) : null,
       facts: state.lastRun && state.lastResult ? this.facts(state, state.lastRun.runId, state.lastResult) : null,
       digest: effect.role === 'retro' ? eventDigest(store.readEvents(state.goalId).lines) : [],
+      files: ['intent', 'strategy', 'redteam'].includes(effect.role) ? listRepoFiles(fs.existsSync(state.workdir) ? state.workdir : state.repoPath) : '',
     };
   }
 
@@ -264,7 +267,7 @@ export class Effects {
       this.commitsAtMonitor = 0;
       this.lastPrinted = '';
       this.deps.out(`${tag(milestone.id)}${REASON_LABEL[effect.reason]} · 수행원 ${milestone.worker} · 시도 ${state.attempt} · ${runId}`);
-      return [];
+      return [{ type: 'WORKER_STARTED', at: this.now(), runId }];
     } catch (err) {
       return fail((err as Error).message);
     }

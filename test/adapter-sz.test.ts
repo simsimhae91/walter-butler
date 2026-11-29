@@ -67,7 +67,7 @@ test('sz 어댑터: 지시서가 /sz:build를 가리키면 build로 걸고, stee
     await handle.waitDone();
     const calls = argvLog(s.log);
     assert.equal(calls[0]?.[1], '/sz:build /sz:build 로 계약대로 구현하라');
-    assert.equal(calls[1]?.[1], '/sz:build 이전 실행에서 어긋난 점: 결제 화면은 범위 밖이다');
+    assert.equal(calls[1]?.[1], '/sz:build 이전 실행에서 어긋난 점: 결제 화면은 범위 밖이다\n\n[walter g-test r0001-m1-work]');
     assert.deepEqual(calls[1]?.slice(-2), ['--resume', 'sess-fake-001']);
   } finally {
     rm(s.root);

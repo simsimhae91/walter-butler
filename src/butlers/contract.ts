@@ -47,6 +47,7 @@ export interface ButlerContext {
   observation: RunObservation | null;
   facts: EvidenceFacts | null;
   digest: string[];         // 7번 집사용 이벤트 요약
+  files: string;            // 저장소 파일 목록(잘라 둔 것). 1·2·4번 집사가 본다
 }
 
 export interface ButlerDef<T> {
@@ -200,6 +201,33 @@ export function renderAnswers(state: GoalState): string {
     const choice = option ? `${option.id}) ${option.label} — ${option.consequence}` : answer.choiceId ?? '(선택 없음)';
     return `- 질문 "${question?.question ?? answer.questionId}" → 답: ${choice}${answer.note ? ` / 메모: ${answer.note}` : ''}`;
   }).join('\n');
+}
+
+/**
+ * walter가 일하는 방식. 집사가 이걸 모르면 "커밋하지 말 것" 같은, 엔진의 작업 규칙과 어긋나는 지시·기준을 지어낸다.
+ */
+export function renderWorkspace(ctx: ButlerContext): string {
+  const { state, repo } = ctx;
+  if (!repo.isGit) {
+    return [
+      `- git 저장소가 아니다: 수행원은 이 폴더에 파일을 직접 쓰고 커밋은 만들지 않는다 (${state.workdir}).`,
+      '- 완료 기준·지시서에 커밋이나 브랜치를 요구하지 않는다.',
+    ].join('\n');
+  }
+  return [
+    `- 작업은 격리된 git worktree에서 한다${state.branch ? `: ${state.workdir} (브랜치 ${state.branch})` : ' (실행할 때 walter/<목표 id> 브랜치와 worktree가 만들어진다)'}. 원래 브랜치${repo.branch ? ` ${repo.branch}` : ''}와 원래 작업 트리는 건드리지 않는다.`,
+    '- 수행원은 변경을 이 작업 브랜치에 커밋으로 남긴다. 커밋은 walter가 결과를 전달하는 방식이라 주인에게 물을 일도, 가정으로 적을 일도 아니다.',
+    '- 완료 기준·지시서에 "커밋하지 않는다"를 넣지 않는다. 원래 브랜치로의 병합과 push·배포는 수행원이 하지 않고 주인이 직접 한다.',
+  ].join('\n');
+}
+
+export function renderRepo(ctx: ButlerContext): string {
+  const { state, repo } = ctx;
+  return [
+    `경로: ${state.repoPath}`,
+    repo.isGit ? `git: 브랜치 ${repo.branch ?? 'unknown'}, ${repo.dirty ? '커밋 안 된 변경 있음' : '깨끗함'}` : 'git 저장소 아님',
+    `실행 환경: ${process.platform}, node ${process.version} (walter를 실행한 환경. 수행원도 같은 PC에서 돈다)`,
+  ].join('\n');
 }
 
 export function renderWorkers(workers: WorkerStatus[]): string {

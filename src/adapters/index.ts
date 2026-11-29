@@ -67,23 +67,37 @@ export async function detectConfig(base: WalterConfig, env: NodeJS.ProcessEnv, w
     const flags: string[] = [];
     if (text.includes('--json')) flags.push('--json');
     if (text.includes('--sandbox') && text.includes('workspace-write')) flags.push('--sandbox', 'workspace-write');
+    if (text.includes('--skip-git-repo-check')) flags.push('--skip-git-repo-check');
     if (flags.length > 0) {
       config.adapters.codex.extraArgs = flags;
-      notes.push(`수행원 codex: ${flags.join(' ')} (작업 폴더 안 쓰기 허용)`);
+      notes.push(`수행원 codex: ${flags.join(' ')} (작업 폴더 안 쓰기 허용, git 저장소가 아니어도 실행)`);
     }
   }
   if (which.includes('butler') && config.butler.extraArgs.length === 0) {
     if (config.butler.backend === 'claude') {
+      // 집사는 읽고 판단만 한다. 주인의 Claude Code 환경(플러그인·MCP·스킬·훅·개인 설정)을 끌고 오면
+      // 호출마다 수만~십수만 토큰이 붙고, 훅이 끼워 넣는 지시가 집사 판단을 흐린다.
       const text = await help(binFor('claude', { env, config: config.adapters.claude }), ['--help']);
-      if (text.includes('--tools')) {
-        config.butler.extraArgs = ['--tools', ''];
-        notes.push('집사 두뇌 claude: --tools "" (도구 없이 읽고 판단만)');
+      const flags: string[] = [];
+      if (text.includes('--tools')) flags.push('--tools', '');
+      if (text.includes('--strict-mcp-config')) flags.push('--strict-mcp-config');
+      if (text.includes('--disable-slash-commands')) flags.push('--disable-slash-commands');
+      if (text.includes('--setting-sources')) flags.push('--setting-sources', 'project,local');
+      if (text.includes('--no-session-persistence')) flags.push('--no-session-persistence');
+      if (flags.length > 0) {
+        config.butler.extraArgs = flags;
+        notes.push(`집사 두뇌 claude: ${flags.map((f) => f || '""').join(' ')} (도구·MCP·스킬·개인 설정 없이 읽고 판단만, 세션 기록도 남기지 않음)`);
       }
+      if (/--system-prompt </.test(text)) config.butler.systemPromptFlag = '--system-prompt';
     } else if (config.butler.backend === 'codex') {
       const text = await help(binFor('codex', { env, config: config.adapters.codex }), ['exec', '--help']);
-      if (text.includes('--sandbox') && text.includes('read-only')) {
-        config.butler.extraArgs = ['--sandbox', 'read-only'];
-        notes.push('집사 두뇌 codex: --sandbox read-only (읽고 판단만)');
+      const flags: string[] = [];
+      if (text.includes('--sandbox') && text.includes('read-only')) flags.push('--sandbox', 'read-only');
+      if (text.includes('--skip-git-repo-check')) flags.push('--skip-git-repo-check');
+      if (text.includes('--ephemeral')) flags.push('--ephemeral');
+      if (flags.length > 0) {
+        config.butler.extraArgs = flags;
+        notes.push(`집사 두뇌 codex: ${flags.join(' ')} (읽고 판단만, 세션 기록도 남기지 않음)`);
       }
     }
   }

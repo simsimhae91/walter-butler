@@ -1,7 +1,7 @@
 import type { DoneCriterion, TaskBrief } from '../types.js';
 import {
-  type ButlerDef, SchemaError, bullets, list, obj, ownerQuestion, renderAnswers, renderBrief, renderWorkers,
-  section, str, strList, systemPrompt,
+  type ButlerDef, SchemaError, bullets, list, obj, ownerQuestion, renderAnswers, renderBrief, renderRepo, renderWorkers,
+  renderWorkspace, section, str, strList, systemPrompt,
 } from './contract.js';
 
 const SCHEMA = `{
@@ -27,7 +27,7 @@ export const intent: ButlerDef<TaskBrief> = {
   systemPrompt: systemPrompt(1, '의도·기준 파악관', '주인의 한 줄 요청을 브리프 1장으로 못 박는다.', [
     '요청에 있는 것만 브리프에 쓴다. 없는 기능은 질문으로 올린다.',
     '완료 기준은 명령이나 관찰로 확인 가능해야 한다. 최대 5개, 기준마다 확인 방법(howToCheck)을 같이 쓴다. "잘 동작한다" 같은 문장은 쓰지 않는다.',
-    '가정은 assumptions에 전부 적는다. 레드팀이 여기를 공격한다.',
+    '가정은 assumptions에 전부 적는다. 레드팀이 여기를 공격한다. 한 가정은 한 문장으로, 틀리면 결과가 달라지는 것만 쓴다. 주어진 입력(저장소 파일, 실행 환경, 작업 방식)으로 알 수 있는 것은 가정이 아니라 사실이다.',
     '질문은 최대 3개, 틀린 추측이 마일스톤 하나를 버리게 하거나 주인의 취향·돈·외부 노출에 닿을 때만. 질문마다 선택지 2~4개와 각 선택의 결과를 적는다.',
     '프로파일에 답이 있는 것은 묻지 않는다.',
     '주인 답변 이력에 답이 있으면 그대로 브리프에 반영하고 openQuestions에서 뺀다. 같은 것을 두 번 묻지 않는다.',
@@ -40,11 +40,9 @@ export const intent: ButlerDef<TaskBrief> = {
     const { state } = ctx;
     return [
       section('주인 요청 원문', state.request),
-      section('저장소', [
-        `경로: ${state.repoPath}`,
-        `작업 폴더: ${state.workdir}`,
-        ctx.repo.isGit ? `git: 브랜치 ${ctx.repo.branch ?? 'unknown'}, ${ctx.repo.dirty ? '커밋 안 된 변경 있음' : '깨끗함'}` : 'git 저장소 아님',
-      ]),
+      section('저장소', renderRepo(ctx)),
+      section('작업 방식', renderWorkspace(ctx)),
+      section(ctx.files ? `저장소 파일 (${ctx.files.split('\n').filter((l) => !l.startsWith('[')).length}개)` : '저장소 파일', ctx.files || '(비어 있음)'),
       section('쓸 수 있는 수행원', renderWorkers(ctx.workers)),
       section('주인 프로파일 (.walter/owner-profile.md 전문)', ctx.profile),
       section('최근 목표 회고', ctx.recentRetros.length > 0 ? ctx.recentRetros.join('\n---\n') : '(없음)'),

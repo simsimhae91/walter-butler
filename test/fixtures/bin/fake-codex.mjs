@@ -13,7 +13,7 @@ if (argv.includes('--version')) {
   process.exit(0);
 }
 if (argv.includes('--help')) {
-  console.log('  -s, --sandbox <SANDBOX_MODE>  [possible values: read-only, workspace-write, danger-full-access]\n      --json');
+  console.log('  -s, --sandbox <SANDBOX_MODE>  [possible values: read-only, workspace-write, danger-full-access]\n      --skip-git-repo-check\n      --ephemeral\n      --json');
   process.exit(0);
 }
 

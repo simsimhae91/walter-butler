@@ -111,7 +111,7 @@ export class SzAdapter extends ClaudeAdapter {
   /** 같은 /sz 명령을 다시 걸되, 이전 실행에서 어긋난 점을 앞에 붙인다. */
   protected override steerPrompt(order: WorkerOrder, message: string, sessionId: string | null, logTail: string): string {
     const head = `${this.command(order)} 이전 실행에서 어긋난 점: ${message}`;
-    return sessionId ? head : `${head}\n\n${order.prompt}\n\n## 지금까지의 로그(꼬리)\n${logTail || '(없음)'}`;
+    return sessionId ? `${head}\n\n${this.tag(order)}` : `${head}\n\n${order.prompt}\n\n## 지금까지의 로그(꼬리)\n${logTail || '(없음)'}`;
   }
 
   protected override spec(order: WorkerOrder): CliWorkerSpec {

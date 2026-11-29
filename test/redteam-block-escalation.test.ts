@@ -62,6 +62,7 @@ test('착수 전 BLOCK → 중재 ASK_OWNER → 코드 3 + 질문 카드 → app
     assert.deepEqual(done.state.plan?.changes, ['node --test 출력에 tests 2 이상, fail 0이 찍혀야 완료로 본다', '검증 명령의 출력을 최종 보고에 그대로 남긴다']);
     assert.match(fs.readFileSync(path.join(h.goalDir(done.state), 'plan.md'), 'utf8'), /## 중재로 덧붙은 지시\n- node --test 출력에 tests 2 이상/);
     assert.match(h.adapter.starts[0]?.prompt ?? '', /## 반드시 반영할 변경 \(중재 결정\)\n- node --test 출력에 tests 2 이상/);
+    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'work'], ['m2', 'work']]);
 
     // 같은 질문을 다시 만들지 않았다
     assert.deepEqual(fs.readdirSync(path.join(h.goalDir(done.state), 'questions')), [`${question.id}.json`]);

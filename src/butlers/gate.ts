@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import type { CriterionCheck, GateReport } from '../types.js';
 import {
   type ButlerContext, type ButlerDef, type EvidenceFacts, SchemaError, bool, bullets, gateCriteria, list, obj,
-  oneOf, renderAnswers, renderBrief, section, str, strList, strOrNull, systemPrompt,
+  oneOf, renderAnswers, renderBrief, renderWorkspace, section, str, strList, strOrNull, systemPrompt,
 } from './contract.js';
 import { renderFacts } from './redteam.js';
 
@@ -85,6 +85,7 @@ export const gate: ButlerDef<GateReport> = {
       section('검수 대상', milestone ? `${milestone.id} ${milestone.title} (수행원 ${milestone.worker}, 시도 ${state.attempt})` : '(없음)'),
       section('확인할 기준 (전부 checked에 넣을 것)', bullets(criteria.map((c) => `${c.id}: ${c.statement} — 확인: ${c.howToCheck}`))),
       section('브리프', renderBrief(state.brief)),
+      section('작업 방식', renderWorkspace(ctx)),
       section('이번 실행 결과', renderFacts(ctx)),
       section('레드팀 보고 (마감 직전)', state.postRedteam
         ? `${state.postRedteam.verdict} — ${state.postRedteam.summary}\n${bullets(state.postRedteam.findings.map((f) => `${f.id} [${f.severity}] ${f.claim} — ${f.evidence}`))}`

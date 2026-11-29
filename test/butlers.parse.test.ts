@@ -106,6 +106,9 @@ test('전략 계약: 설치 안 된 수행원, 마일스톤 1개·6개, 겹치�
   assert.throws(() => strategy.validate({ ...plan, milestones: [1, 2, 3, 4, 5, 6].map((n) => ({ ...m1, id: `m${n}` })) }, ctx), SchemaError);
   assert.throws(() => strategy.validate({ ...plan, milestones: [m1, { ...m2, id: 'm1' }] }, ctx), /겹침/);
   assert.throws(() => strategy.validate({ ...plan, milestones: [{ ...m1, doneWhen: ['하나뿐'] }, m2] }, ctx), SchemaError);
+  // 후보 목록(mock, codex)에 없는 수행원을 "제외"로 적어도 계획에는 남기지 않는다
+  const rejected = strategy.validate({ ...plan, rejectedWorkers: [{ worker: 'codex', reason: '미설치' }, { worker: 'sz', reason: '후보에 없음' }] }, ctx).rejectedWorkers;
+  assert.deepEqual(rejected, [{ worker: 'codex', reason: '미설치' }]);
 });
 
 test('의도 계약: 완료 기준 6개, 선택지 1개짜리 질문, 질문 4개를 거부한다', () => {
