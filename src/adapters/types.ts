@@ -13,7 +13,6 @@ export interface CliAdapterOptions {
   graceMs?: number;                        // SIGTERM 뒤 SIGKILL까지 유예(기본 10000)
   observeMs?: number;                      // sz 전용: .sz/ 관찰 주기(기본 10000)
   repoPath?: string;                       // sz 전용: .sz/가 있는 저장소인지 볼 때
-  requested?: boolean;                     // sz 전용: --worker sz로 직접 지목했는지
 }
 
 export function binFor(id: 'claude' | 'codex' | 'sz', opts: CliAdapterOptions): string {

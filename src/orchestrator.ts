@@ -71,11 +71,11 @@ export class Orchestrator {
     return this.clock.now().toISOString();
   }
 
-  private adapterFor(id: WorkerId, config: WalterConfig, requested: WorkerId[]): WorkerAdapter {
+  private adapterFor(id: WorkerId, config: WalterConfig): WorkerAdapter {
     let adapter = this.adapters.get(id);
     if (!adapter) {
       adapter = this.opts.adapterFor?.(id)
-        ?? resolveAdapter(id, { config, env: this.env, clock: this.clock, repoPath: this.store.repoPath, requested });
+        ?? resolveAdapter(id, { config, env: this.env, clock: this.clock, repoPath: this.store.repoPath });
       this.adapters.set(id, adapter);
     }
     return adapter;
@@ -102,7 +102,7 @@ export class Orchestrator {
     const deps: EngineDeps = {
       store: this.store,
       runner: this.runnerFor(backend, goalId, config, workdir),
-      adapterFor: (id) => this.adapterFor(id, config, workers),
+      adapterFor: (id) => this.adapterFor(id, config),
       clock: this.clock,
       out: this.out,
       butlerTimeoutMs: config.butler.timeoutMs,
@@ -153,14 +153,20 @@ export class Orchestrator {
     const init = await this.ensureInit(this.opts.runner ? real : [...real, ...(wantsRealButler ? ['butler' as const] : [])]);
     for (const note of init.notes) this.out(`${tag('init')}${note}`);
     excludeWalterDir(this.store.repoPath);
-    const config = this.store.loadConfig();
+    let config = this.store.loadConfig();
+    if (o.workers?.includes('sz') && config.adapters.sz.enabled !== true) {
+      // 주인이 sz를 직접 지목했다: 설치돼 있다는 뜻으로 받아들이고 설정에 남긴다(resume 때도 같아야 한다)
+      config = { ...config, adapters: { ...config.adapters, sz: { ...config.adapters.sz, enabled: true } } };
+      this.store.saveConfig(config);
+      this.out(`${tag('init')}--worker sz로 지목해 sz 수행원을 켰습니다 (${this.store.configPath}의 adapters.sz.enabled=true)`);
+    }
     const repo = repoSnapshot(this.store.repoPath);
     if (repo.isGit && repo.dirty && !o.allowDirty) {
       throw new UsageError('작업 트리에 커밋되지 않은 변경이 있습니다. 커밋하거나 stash한 뒤 다시 실행하세요. 그대로 진행하려면 --allow-dirty (커밋 안 된 변경은 walter 작업 브랜치에 포함되지 않습니다)');
     }
     const backend = o.backend ?? (workers.every((id) => id === 'mock') ? 'mock' : config.butler.backend);
     const probes = [];
-    for (const id of workers) probes.push({ id, probe: await this.adapterFor(id, config, workers).probe() });
+    for (const id of workers) probes.push({ id, probe: await this.adapterFor(id, config).probe() });
     if (!probes.some((p) => p.probe.available)) {
       throw new UsageError(`쓸 수 있는 수행원이 없습니다 — ${probes.map((p) => `${p.id}: ${p.probe.detail}`).join(' / ')}. walter doctor로 확인하세요`);
     }

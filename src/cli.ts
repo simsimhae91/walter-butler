@@ -24,6 +24,8 @@ const USAGE = `walter — 7인 집사 오케스트레이터 (로컬 전용)
   walter init    [--repo path]
   walter run     <요청문> [--repo path] [--worker sz,claude,codex,mock] [--backend claude|codex|mock]
                  [--dry-run] [--max-hours N] [--allow-dirty] [--attach 파일]...
+  walter resume  [goalId] [--repo path]
+  walter approve <questionId> [--choose N] [--note "..."] [--resume] [--repo path]
   walter doctor  [--repo path]
 
 종료 코드: 0 완료 · 3 주인 결정 대기 · 4 중단/차단 · 2 사용법·IO·복구 오류`;
@@ -63,7 +65,7 @@ async function cmdDoctor(repoPath: string, io: CliIO): Promise<number> {
   rows.push(['node', 'OK', process.version, process.execPath]);
   const git = captureSync('git', ['--version'], { env: io.env });
   rows.push(['git', git.code === 0 ? 'OK' : '(없음)', git.stdout.trim().replace(/^git version /, '') || '-', git.code === 0 ? '' : 'git을 찾지 못함']);
-  const deps = { config, env: io.env, clock: new RealClock(), repoPath, requested: [] };
+  const deps = { config, env: io.env, clock: new RealClock(), repoPath };
   for (const id of ['sz', 'claude', 'codex', 'mock'] as const) {
     const probe = await resolveAdapter(id, deps).probe();
     const args = id === 'mock' ? '' : ` · extraArgs: ${config.adapters[id].extraArgs.join(' ') || '(없음)'}`;
@@ -132,6 +134,21 @@ export async function main(argv: string[], partial: Partial<CliIO> = {}): Promis
       }
       case 'run':
         return await cmdRun(rest, io);
+      case 'resume': {
+        const { values, positionals } = parseArgs({ args: rest, options: { repo: { type: 'string' } }, allowPositionals: true });
+        return (await orchestrator(resolveRepo(values.repo, io), io).resume(positionals[0])).code;
+      }
+      case 'approve': {
+        const { values, positionals } = parseArgs({
+          args: rest, allowPositionals: true,
+          options: { repo: { type: 'string' }, choose: { type: 'string' }, note: { type: 'string' }, resume: { type: 'boolean' }, goal: { type: 'string' } },
+        });
+        const questionId = positionals[0];
+        if (!questionId) throw new UsageError('질문 id가 필요합니다: walter approve <questionId> --choose N');
+        const outcome = await orchestrator(resolveRepo(values.repo, io), io)
+          .answer(questionId, values.choose ?? null, values.note ?? null, { resume: values.resume ?? false, ...(values.goal ? { goalId: values.goal } : {}) });
+        return outcome.code;
+      }
       case 'doctor': {
         const { values } = parseArgs({ args: rest, options: { repo: { type: 'string' } }, allowPositionals: false });
         return await cmdDoctor(resolveRepo(values.repo, io), io);

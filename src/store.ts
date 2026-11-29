@@ -115,6 +115,10 @@ export class Store {
     };
   }
 
+  saveConfig(config: WalterConfig): void {
+    writeJson(this.configPath, config);
+  }
+
   limits(overrides: Partial<typeof DEFAULT_LIMITS> = {}): typeof DEFAULT_LIMITS {
     return { ...DEFAULT_LIMITS, ...this.loadConfig().limits, ...overrides };
   }

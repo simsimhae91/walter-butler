@@ -4,6 +4,7 @@ import type { Clock } from '../util/time.js';
 import { ClaudeAdapter } from './claude.js';
 import { CodexAdapter } from './codex.js';
 import { MockAdapter } from './mock.js';
+import { SzAdapter } from './sz.js';
 import { binFor } from './types.js';
 
 export interface AdapterDeps {
@@ -11,10 +12,9 @@ export interface AdapterDeps {
   env: NodeJS.ProcessEnv;
   clock: Clock;
   repoPath: string;
-  requested?: WorkerId[];     // --worker로 직접 지목한 수행원
 }
 
-/** 아직 붙이지 않은 수행원: 계획에서 빠지도록 available=false만 돌려준다. */
+/** 모르는 id: 계획에서 빠지도록 available=false만 돌려준다. */
 function unavailable(id: WorkerId, detail: string): WorkerAdapter {
   return {
     id,
@@ -31,8 +31,10 @@ export function resolveAdapter(id: WorkerId, deps: AdapterDeps): WorkerAdapter {
       return new ClaudeAdapter({ config: deps.config.adapters.claude, env: deps.env });
     case 'codex':
       return new CodexAdapter({ config: deps.config.adapters.codex, env: deps.env });
+    case 'sz':
+      return new SzAdapter({ config: deps.config.adapters.sz, env: deps.env, repoPath: deps.repoPath });
     default:
-      return unavailable(id, '어댑터가 아직 없습니다');
+      return unavailable(id, `모르는 수행원: ${String(id)}`);
   }
 }
 
@@ -91,4 +93,5 @@ export async function detectConfig(base: WalterConfig, env: NodeJS.ProcessEnv, w
 export { ClaudeAdapter } from './claude.js';
 export { CodexAdapter } from './codex.js';
 export { MockAdapter } from './mock.js';
+export { SzAdapter } from './sz.js';
 export { binFor } from './types.js';

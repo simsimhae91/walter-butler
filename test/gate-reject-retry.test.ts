@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import test from 'node:test';
+import type { ButlerReport, GateReport } from '../src/types.js';
+import { START, fx, harness } from './helpers/tmp.js';
+
+const queues = (gate: unknown[], postRuns = 3) => ({
+  intent: [fx('brief')],
+  strategy: [fx('plan')],
+  redteam: [fx('redteam-pre-pass'), ...Array.from({ length: postRuns }, () => fx('redteam-post-pass'))],
+  gate,
+  retro: [fx('retro')],
+});
+
+test('게이트 반려 1회 → 같은 마일스톤 재작업 → 두 번째 게이트 통과 → DONE', async () => {
+  const h = harness(queues([fx('gate-pass-m1'), fx('gate-reject-m2'), fx('gate-pass-m2')]));
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0);
+    assert.equal(state.phase, 'DONE');
+
+    // 반려된 마일스톤(m2)에 수행원을 두 번 띄웠다
+    const m2 = h.adapter.starts.filter((order) => order.milestoneId === 'm2');
+    assert.equal(m2.length, 2);
+    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason, o.attempt]), [['m1', 'work', 1], ['m2', 'work', 1], ['m2', 'rework', 2]]);
+
+    // 두 번째 지시서에 반려 사유가 그대로 들어 있다
+    const rework = m2[1]?.prompt ?? '';
+    assert.match(rework, /이전 결과가 문지기에게 반려되었다/);
+    assert.match(rework, /c1 증거 없음: add 뒤 list 출력이 로그에 없다/);
+    assert.match(rework, /`node todo\.mjs add 우유 && node todo\.mjs list`를 실행하고 출력을 최종 보고에 남긴다/);
+    assert.ok(!(m2[0]?.prompt ?? '').includes('문지기 반려 사유'));
+
+    assert.equal(state.attempt, 2);
+    assert.equal(state.gateRejects, 1);
+    assert.equal(state.completed[1]?.attempt, 2);
+
+    // 문지기는 재검수 때 이전 반려 사유를 본다
+    assert.match(h.runner.callsFor('gate')[2]?.userMessage ?? '', /## 이전 반려 사유\n- c1 증거 없음/);
+    const report = fs.readFileSync(state.reportPath, 'utf8');
+    assert.match(report, /반려: m2 — c1 증거 없음/);
+    assert.match(report, /m2 CLI 진입점과 사용법 \(mock, 시도 2\) — 게이트 통과/);
+    assert.ok(h.out.some((line) => line.startsWith('[6 gate]') && line.includes('REJECT')));
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('코드 강제 검증: 문지기가 PASS라고 해도 증거가 "없음"이면 엔진이 REJECT로 내리고 재작업시킨다', async () => {
+  const h = harness(queues([fx('gate-pass-m1'), fx('gate-pass-m2-no-evidence'), fx('gate-pass-m2')]));
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0);
+    assert.equal(state.gateRejects, 1, '거짓 통과 1회가 반려로 집계된다');
+    assert.equal(h.adapter.starts.length, 3);
+
+    const gates = h.events(state)
+      .map((line) => line.event)
+      .filter((event): event is Extract<typeof event, { type: 'BUTLER_REPORTED' }> => event.type === 'BUTLER_REPORTED' && event.payload.role === 'gate')
+      .map((event) => (event.payload as Extract<ButlerReport, { role: 'gate' }>).report as GateReport);
+    assert.deepEqual(gates.map((g) => g.verdict), ['PASS', 'REJECT', 'PASS']);
+    assert.deepEqual(gates[1]?.enforced, ['c1: 증거 없음', 'c2: 증거가 수행원 결과(변경 파일·커밋·실행 로그)를 인용하지 않음']);
+
+    const rework = h.adapter.starts[2]?.prompt ?? '';
+    assert.match(rework, /문지기의 통과 판정에 실제 증거가 없어 엔진이 반려했다/);
+    assert.match(rework, /c1 "`node todo\.mjs add 우유` 뒤/);
+    assert.ok(h.out.some((line) => line.includes('[엔진 강제]')));
+    assert.match(fs.readFileSync(state.reportPath, 'utf8'), /반려: m2 — c1: 증거 없음; c2: .* \[엔진 강제\]/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('반려 상한을 넘으면 주인에게 묻고(코드 3), "받아들인다"를 고르면 주인 수용으로 닫는다', async () => {
+  const h = harness(queues([fx('gate-pass-m1'), fx('gate-reject-m2'), fx('gate-reject-m2')]));
+  try {
+    const first = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', { ...START, limits: { pollIntervalMs: 1000, maxGateRejects: 1 } });
+    assert.equal(first.code, 3);
+    assert.equal(first.state.phase, 'AWAITING_OWNER');
+    const question = first.state.pendingQuestion;
+    assert.equal(question?.kind, 'gate');
+    assert.match(question?.question ?? '', /m2 .* 2번 반려됐습니다\(상한 1회\)/);
+    assert.deepEqual(question?.evidence, ['c1 증거 없음: add 뒤 list 출력이 로그에 없다']);
+
+    const done = await h.orch.answer(question?.id ?? '', '2', '이번엔 이대로', { resume: true });
+    assert.equal(done.code, 0);
+    assert.equal(done.state.phase, 'DONE');
+    assert.equal(done.state.completed[1]?.acceptedByOwner, true);
+    const report = fs.readFileSync(done.state.reportPath, 'utf8');
+    assert.match(report, /m2 CLI 진입점과 사용법 .* 주인 수용\(게이트 기준 미달 상태로 닫음\)/);
+    assert.match(report, /주인 답변: .* → 2\) 지금 결과를 받아들인다 \(메모: 이번엔 이대로\)/);
+  } finally {
+    h.cleanup();
+  }
+});

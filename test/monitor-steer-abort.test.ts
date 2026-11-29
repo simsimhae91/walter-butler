@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import test from 'node:test';
+import type { MockStep } from '../src/adapters/mock.js';
+import type { WorkerOrder } from '../src/types.js';
+import { START, fx, harness } from './helpers/tmp.js';
+
+// 가상 시계: 엔진은 1000ms마다 관찰한다. 수행원의 사건은 그 사이(…500ms)에 일어나게 해서 순서를 고정한다.
+const commitEvery = (n: number): MockStep[] => Array.from({ length: n }, (_, i): MockStep[] => [
+  { write: { path: `src/step${i + 1}.txt`, content: `${i + 1}\n` } },
+  { commit: `feat: step ${i + 1}`, sleepMs: 1000 },
+]).flat();
+
+/** 첫 실행: 커밋 4개 뒤 침묵. 재시도: 한 줄 내고 침묵. */
+const stallingScript = (order: WorkerOrder): MockStep[] => (order.reason === 'work'
+  ? [{ sleepMs: 500 }, ...commitEvery(4), { sleepMs: 600000 }]
+  : [{ emit: `재시도 시작 (${order.runId})` }, { sleepMs: 600000 }]);
+
+const queues = (monitor: unknown[]) => ({
+  intent: [fx('brief')],
+  strategy: [fx('plan')],
+  redteam: [fx('redteam-pre-pass'), fx('redteam-post-pass'), fx('redteam-post-pass')],
+  monitor,
+  gate: [fx('gate-pass-m1'), fx('gate-pass-m2')],
+  retro: [fx('retro')],
+});
+
+test('진행 4번 → STEER가 수행원에게 전달되고, 진전 없는 6번 → ABORT로 중단·재발주, 상한을 넘으면 주인에게', async () => {
+  const h = harness(queues([fx('monitor-steer'), fx('monitor-abort'), fx('monitor-abort'), fx('monitor-abort')]), { script: stallingScript });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+
+    // ① 커밋이 늘어난 관찰 4번째에 정기 관제 → STEER 1회, 문구가 그대로 전달됐다
+    const steer = '웹 화면 작업을 멈춰라. todo.mjs CLI와 테스트만 끝내라.';
+    const first = h.adapter.handles[0];
+    assert.deepEqual(first?.steers, [steer]);
+    assert.ok(first?.events(0).some((e) => e.kind === 'text' && e.text === `STEER 수신: ${steer}`));
+    const monitorCalls = h.runner.callsFor('monitor');
+    assert.equal(monitorCalls[0]?.purpose, 'tick');
+    assert.match(monitorCalls[0]?.userMessage ?? '', /지난 관제 이후 새 커밋: 4개/);
+    const lines = h.events(state);
+    const progress = lines.map((l) => l.event).filter((e) => e.type === 'WORKER_PROGRESS');
+    assert.deepEqual(progress.slice(0, 4).map((e) => (e.type === 'WORKER_PROGRESS' ? e.newCommits : -1)), [1, 1, 1, 1]);
+
+    // ② 그 뒤 진전 없는 관찰 6번 → 정체 관제 → ABORT: 중단(SIGTERM 기록) + 같은 마일스톤 재발주
+    assert.equal(monitorCalls[1]?.purpose, 'stall');
+    assert.match(monitorCalls[1]?.userMessage ?? '', /진전 없는 관찰 연속: 6회/);
+    assert.match(monitorCalls[1]?.userMessage ?? '', new RegExp(`## 이미 내린 지시 \\(반복 금지\\)\\n- ${steer}`));
+    assert.deepEqual(first?.signals, ['SIGTERM']);
+    assert.equal(first?.stopReason, 'abort');
+    const firstAbort = lines.find((l) => l.event.type === 'BUTLER_REPORTED' && l.event.purpose === 'stall');
+    assert.deepEqual(firstAbort?.effects?.map((e) => (e.kind === 'startWorker' ? `start:${e.reason}` : e.kind === 'stopWorker' ? `stop:${e.reason}` : e.kind)), ['stop:abort', 'start:retry']);
+    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason, o.attempt]), [['m1', 'work', 1], ['m1', 'retry', 1], ['m1', 'retry', 1]]);
+    const retry = h.adapter.starts[1]?.prompt ?? '';
+    assert.match(retry, /이전 시도가 중간에 멈췄다\(여섯 번의 관찰 동안 새 커밋·파일·로그가 없다\)/);
+    assert.match(retry, new RegExp(`## 이미 받은 지시 \\(다시 어기지 말 것\\)\\n- ${steer}`));
+
+    // ③ ABORT가 2회를 넘으면 수행원을 멈추고 주인에게 묻는다(코드 3)
+    assert.equal(code, 3);
+    assert.equal(state.phase, 'AWAITING_OWNER');
+    assert.equal(state.aborts, 2);
+    assert.equal(state.steers, 1);
+    assert.deepEqual(h.adapter.stops.map((s) => s.reason), ['abort', 'abort', 'abort']);
+    assert.equal(h.adapter.handles.length, 3);
+    assert.equal(state.pendingQuestion?.kind, 'monitor');
+    assert.match(state.pendingQuestion?.question ?? '', /m1를 2번 중단하고 다시 맡겼는데 또 멈췄습니다/);
+    assert.ok(fs.existsSync(path.join(h.goalDir(state), 'questions', `${state.pendingQuestion?.id}.json`)));
+    // 중단은 프로세스 종료까지만: 커밋은 그대로 남아 있다
+    assert.equal(first ? (await first.waitDone()).commits.length : 0, 4);
+    assert.equal((await first?.waitDone())?.aborted, true);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('ABORT 뒤 재시도가 끝까지 가면 완주한다(중단 1회 = aborts 1)', async () => {
+  const script = (order: WorkerOrder): MockStep[] => {
+    if (order.milestoneId === 'm1' && order.reason === 'work') return [{ emit: 'm1 시작' }, { sleepMs: 600000 }];
+    if (order.milestoneId === 'm1') {
+      return [
+        { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } },
+        { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
+        { commit: 'feat: store' }, { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+      ];
+    }
+    return [
+      { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } },
+      { commit: 'feat: cli' }, { emit: '검증: node todo.mjs add 우유 && node todo.mjs list → 1. [ ] 우유' },
+      { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+    ];
+  };
+  const h = harness(queues([fx('monitor-abort')]), { script });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0);
+    assert.equal(state.phase, 'DONE');
+    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'work'], ['m1', 'retry'], ['m2', 'work']]);
+    assert.equal(state.completed[0]?.attempt, 1, '재시도는 시도 횟수를 쓰지 않는다');
+    const abortLine = h.events(state).find((l) => l.event.type === 'BUTLER_REPORTED' && l.event.purpose === 'stall');
+    assert.ok(abortLine);
+    assert.match(fs.readFileSync(state.reportPath, 'utf8'), /관제: ABORT — 여섯 번의 관찰 동안 새 커밋·파일·로그가 없다/);
+    assert.ok(fs.existsSync(path.join(h.goalDir(state), 'runs', h.adapter.starts[0]?.runId ?? '', 'transcript.log')), '중단된 실행의 로그도 남는다');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('ESCALATE: 수행원을 멈추고(owner) 질문 카드를 올린 뒤 코드 3으로 끝난다', async () => {
+  const script = (): MockStep[] => [{ sleepMs: 500 }, ...commitEvery(4), { sleepMs: 600000 }];
+  const h = harness(queues([fx('monitor-escalate')]), { script });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 3);
+    assert.deepEqual(h.adapter.stops.map((s) => s.reason), ['owner']);
+    assert.equal(h.adapter.starts.length, 1, '위험 신호 뒤에는 주인 답 없이 다시 띄우지 않는다');
+    assert.match(state.pendingQuestion?.question ?? '', /push --force/);
+    assert.equal(state.pendingQuestion?.defaultOptionId, null);
+    const stopped = await h.orch.answer(state.pendingQuestion?.id ?? '', '3', null);
+    assert.equal(stopped.code, 4);
+    assert.match(fs.readFileSync(stopped.state.reportPath, 'utf8'), /— BLOCKED[\s\S]*관제: ESCALATE — 수행원이 git push --force를 실행하려 한다/);
+  } finally {
+    h.cleanup();
+  }
+});

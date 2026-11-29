@@ -7,3 +7,7 @@ import './monitor.test.js';
 import './e2e-happy.test.js';
 import './adapter-claude.test.js';
 import './adapter-codex.test.js';
+import './adapter-sz.test.js';
+import './gate-reject-retry.test.js';
+import './redteam-block-escalation.test.js';
+import './monitor-steer-abort.test.js';
