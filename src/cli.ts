@@ -50,7 +50,10 @@ async function cmdInit(repoPath: string, io: CliIO): Promise<number> {
   const orch = new Orchestrator({ repoPath, out: io.out, env: io.env });
   const { created, notes } = await orch.ensureInit(['claude', 'codex', 'sz', 'butler']);
   const excluded = excludeWalterDir(repoPath);
-  for (const file of created) io.out(`만듦  ${path.relative(io.cwd, file) || file}`);
+  for (const file of created) {
+    const relative = path.relative(io.cwd, file);
+    io.out(`만듦  ${relative && !relative.startsWith('..') ? relative : file}`);
+  }
   if (created.length === 0) io.out(`.walter/가 이미 있습니다 (${orch.store.root}). 기존 파일은 건드리지 않았습니다.`);
   for (const note of notes) io.out(`설정  ${note}`);
   if (notes.length > 0) io.out(`      바꾸려면 ${orch.store.configPath}의 extraArgs를 고치세요.`);

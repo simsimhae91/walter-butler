@@ -109,6 +109,47 @@ test('작업 트리가 더러우면 시작을 거부하고 --allow-dirty를 요�
   }
 });
 
+test('--attach와 --max-hours: 첨부는 가려서 1번 집사에게만 인라인하고(.env는 빼고), 시간 상한은 주인이 준 값으로', async () => {
+  const h = harness({ intent: [fx('brief')], strategy: [fx('plan')], redteam: [fx('redteam-pre-pass')] });
+  try {
+    fs.writeFileSync(path.join(h.repo, 'notes.md'), '할 일 앱 메모\nAPI_KEY=abcd1234efgh5678\n');
+    fs.writeFileSync(path.join(h.repo, '.env'), 'DB_PASSWORD=hunter2hunter2\n');
+    const { state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', { ...START, dryRun: true, allowDirty: true, maxHours: 1.5, attach: ['notes.md', '.env', 'missing.txt'] });
+    assert.equal(state.limits.maxWallClockMs, 5400000);
+    const intent = h.runner.callsFor('intent')[0]?.userMessage ?? '';
+    assert.match(intent, /### notes\.md\n할 일 앱 메모\nAPI_KEY=\*\*\*/);
+    assert.match(intent, /### \.env\n\[비밀값 포함으로 제외\]/);
+    assert.match(intent, /### missing\.txt\n\[읽을 수 없음: /);
+    assert.ok(!h.runner.calls.some((c) => c.userMessage.includes('abcd1234efgh5678') || c.userMessage.includes('hunter2')), '비밀값은 어떤 집사 프롬프트에도 들어가지 않는다');
+    assert.ok(!(h.runner.callsFor('strategy')[0]?.userMessage ?? '').includes('### notes.md'));
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('--dry-run: 브리프·계획·레드팀·중재까지만 돌고 수행원도 브랜치도 만들지 않는다', async () => {
+  const h = harness({ intent: [fx('brief')], strategy: [fx('plan')], redteam: [fx('redteam-pre-warn')], arbiter: [fx('arbiter-proceed-with-changes')] });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', { ...START, dryRun: true });
+    assert.equal(code, 0);
+    assert.equal(h.adapter.starts.length, 0);
+    assert.equal(state.dryRun, true);
+    assert.equal(state.branch, null);
+    assert.equal(sh(h.repo, 'git', ['branch', '--list']).trim(), '* main');
+    assert.ok(!fs.existsSync(path.join(h.repo, '.walter', 'worktrees')));
+    assert.ok(!fs.existsSync(state.reportPath));
+    assert.deepEqual(h.runner.calls.map((c) => c.role), ['intent', 'strategy', 'redteam', 'arbiter']);
+    const printed = h.out.join('\n');
+    assert.match(printed, /\[dry-run\]\s+브리프 — 할 일을 추가·목록·완료 처리하는 Node CLI/);
+    assert.match(printed, /\[dry-run\]\s+  m1 저장소 계층과 테스트 → mock/);
+    assert.match(printed, /\[dry-run\]\s+착수 전 검증 — 레드팀 WARN → 중재 PROCEED_WITH_CHANGES/);
+    assert.match(printed, /부르지 않은 집사: 3 monitor · 6 gate · 7 retro/);
+    assert.ok(fs.existsSync(path.join(h.goalDir(state), 'brief.md')) && fs.existsSync(path.join(h.goalDir(state), 'plan.md')));
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('CLI: walter run --worker mock 한 번으로 DONE까지 가고 REPORT.md가 생긴다', async () => {
   const root = tmpDir();
   try {
