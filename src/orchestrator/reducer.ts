@@ -223,7 +223,7 @@ function created(event: Extract<WalterEvent, { type: 'GOAL_CREATED' }>): ReduceR
     butlerBackend: event.backend ?? 'claude',
     dryRun: event.dryRun ?? false,
     attachments: event.attachments ?? [],
-    completed: [], lastRun: null, lastResult: null, retro: null, steerMessages: [], ownerFeedback: [],
+    completed: [], lastRun: null, lastResult: null, retro: null, steerMessages: [], ownerSteers: [], ownerFeedback: [],
     questionQueue: [], questionLog: [], conflictKeys: [], conflictRepeats: 0,
     lastFilesTouched: 0, lastErrorSignature: null, inboxCursor: 0,
     budgetStartedAt: event.at, runStartedAt: null, runStarted: false, pendingReason: null,
@@ -403,7 +403,11 @@ function running(state: GoalState, event: WalterEvent): ReduceResult {
       return monitorReport(state, event, report(state, event, 'monitor'));
     case 'OWNER_STEER':
       return {
-        state: { ...state, inboxCursor: state.inboxCursor + 1, steerMessages: [...state.steerMessages, event.text] },
+        state: {
+          ...state, inboxCursor: state.inboxCursor + 1, steerMessages: [...state.steerMessages, event.text],
+          // 3번 집사의 궤도 수정과 달리 주인의 말은 이 마일스톤에서 끝나지 않는다: 목표가 끝날 때까지 들고 간다
+          ownerSteers: [...(state.ownerSteers ?? []), { at: event.at, milestoneId: milestone.id, text: event.text }],
+        },
         effects: [{ kind: 'steerWorker', message: event.text }],
       };
     case 'OWNER_ABORT':

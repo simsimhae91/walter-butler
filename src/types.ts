@@ -306,12 +306,14 @@ export interface GoalState {
   workers: WorkerId[];            // --worker로 허용한 후보
   butlerBackend: ButlerBackend;
   dryRun: boolean;
-  attachments: string[];          // --attach 경로
+  attachments: string[];          // --attach 경로(절대 경로. worktree에서 도는 수행원도 같은 파일을 읽는다)
   completed: CompletedMilestone[];
   lastRun: RunRef | null;         // 방금 끝난 실행(게이트·레드팀이 본다)
   lastResult: WorkerResult | null;
   retro: RetroReport | null;
   steerMessages: string[];        // 현재 마일스톤에 이미 내린 지시(집사+주인)
+  /** 주인이 walter steer로 넣은 지시. 마일스톤이 바뀌어도 지우지 않는다(이전 스냅샷에는 없을 수 있다). */
+  ownerSteers?: Array<{ at: string; milestoneId: string; text: string }>;
   ownerFeedback: string[];
   questionQueue: OwnerQuestion[]; // 같은 자리에서 함께 올린 나머지 질문
   questionLog: OwnerQuestion[];   // 지금까지 올린 질문 전부(답변 맥락용)

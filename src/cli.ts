@@ -120,7 +120,7 @@ async function cmdRun(rest: string[], io: CliIO): Promise<number> {
     ...(maxHours !== undefined ? { maxHours } : {}),
     dryRun: values['dry-run'] ?? false,
     allowDirty: values['allow-dirty'] ?? false,
-    attach: values.attach ?? [],
+    attach: (values.attach ?? []).map((file) => path.resolve(io.cwd, file)),   // 상대 경로는 명령을 친 폴더 기준
   });
   return code;
 }

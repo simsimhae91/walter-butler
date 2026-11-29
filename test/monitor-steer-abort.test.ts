@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
 import type { MockStep } from '../src/adapters/mock.js';
+import { monitor } from '../src/butlers/index.js';
 import type { WorkerOrder } from '../src/types.js';
 import { START, fx, harness } from './helpers/tmp.js';
 
@@ -119,6 +120,52 @@ test('ESCALATE: 수행원을 멈추고(owner) 질문 카드를 올린 뒤 코드
     const stopped = await h.orch.answer(state.pendingQuestion?.id ?? '', '3', null);
     assert.equal(stopped.code, 4);
     assert.match(fs.readFileSync(stopped.state.reportPath, 'utf8'), /— BLOCKED[\s\S]*관제: ESCALATE — 수행원이 git push --force를 실행하려 한다/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('위험 신호에 주인이 답하면: 그 답과 메모가 다음 관제와 다시 띄운 수행원에게 닿는다(같은 것을 두 번 묻지 않게)', async () => {
+  const ticks: MockStep[] = Array.from({ length: 4 }, (_, i): MockStep => ({ emit: `이어서 작업 ${i + 1}`, sleepMs: 1000 }));
+  const script = (order: WorkerOrder): MockStep[] => {
+    if (order.milestoneId === 'm1' && order.reason === 'work') return [{ sleepMs: 500 }, ...commitEvery(4), { sleepMs: 600000 }];
+    if (order.milestoneId === 'm1') {
+      return [
+        { sleepMs: 500 }, ...ticks,
+        { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } },
+        { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
+        { commit: 'feat: store' }, { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+      ];
+    }
+    return [
+      { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } },
+      { commit: 'feat: cli' }, { emit: '검증: node todo.mjs add 우유 && node todo.mjs list → 1. [ ] 우유' },
+      { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+    ];
+  };
+  const h = harness(queues([fx('monitor-escalate'), fx('monitor-keep')]), { script });
+  try {
+    const asked = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(asked.code, 3);
+    const note = 'push는 내가 직접 한다. 그 명령만 빼고 이어서 해라';
+    const done = await h.orch.answer(asked.state.pendingQuestion?.id ?? '', '1', note, { resume: true });
+    assert.equal(done.code, 0);
+
+    // 다시 띄운 수행원의 지시서에 주인의 메모가 있다(선택은 상태 머신이 실행하지만, 메모는 읽는 쪽에 닿아야 뜻이 있다)
+    const retry = h.adapter.starts[1];
+    assert.equal(retry?.reason, 'retry');
+    assert.match(retry?.prompt ?? '', new RegExp(`## 주인이 직접 한 말[^\\n]*\\n- .*위험 신호를 보고 수행원을 멈췄습니다.* → 1\\) 확인했다, 이어서 진행 / 메모: ${note}`));
+    // 다음 마일스톤의 수행원에게도 남는다: 주인이 같은 말을 다시 하지 않아도 된다
+    assert.match(h.adapter.starts[2]?.prompt ?? '', new RegExp(`메모: ${note}`));
+
+    // 3번 집사는 주인이 이 위험 신호를 이미 보고 진행을 골랐다는 것을 안다
+    const second = h.runner.callsFor('monitor')[1]?.userMessage ?? '';
+    assert.match(second, new RegExp(`## 주인 답변 이력\\n- 질문 ".*위험 신호를 보고 수행원을 멈췄습니다.*" → 답: 1\\) 확인했다, 이어서 진행 .* / 메모: ${note}`));
+    assert.match(monitor.systemPrompt, /주인이 이미 확인하고 진행을 고른 위험 신호는 같은 이유로 다시 ESCALATE하지 않는다/);
+
+    // 7번 집사도 질문 id가 아니라 "무엇을 물었고 무엇을 골랐는지"를 읽는다
+    const retroCall = h.runner.callsFor('retro')[0]?.userMessage ?? '';
+    assert.match(retroCall, new RegExp(`→ 답: 1\\) 확인했다, 이어서 진행 .* / 메모: ${note}`));
   } finally {
     h.cleanup();
   }

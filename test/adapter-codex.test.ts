@@ -5,6 +5,7 @@ import test from 'node:test';
 import { CodexAdapter } from '../src/adapters/index.js';
 import type { CliWorkerHandle } from '../src/adapters/cliworker.js';
 import { parseCodexLine } from '../src/adapters/codex.js';
+import { Orchestrator } from '../src/orchestrator.js';
 import { isAlive } from '../src/util/proc.js';
 import { argvLog, fakeBin, gitRepo, orderFor, rm, tmpDir, until } from './helpers/tmp.js';
 
@@ -97,4 +98,33 @@ test('codex 파서: 오류 줄은 error 이벤트, task_complete는 최종 보�
   assert.deepEqual(parseCodexLine(JSON.stringify({ id: '1', msg: { type: 'exec_command_begin', command: ['npm', 'test'] } }), 't').events, [{ kind: 'tool', at: 't', name: 'exec', summary: 'npm test' }]);
   assert.equal(parseCodexLine(JSON.stringify({ id: '2', msg: { type: 'task_complete', last_agent_message: '끝' } }), 't').finalMessage, '끝');
   assert.deepEqual(parseCodexLine('평범한 줄', 't').events, [{ kind: 'text', at: 't', text: '평범한 줄' }]);
+});
+
+test('--backend codex: 설정의 집사 플래그가 claude용이어도 codex에는 codex의 플래그만 넘긴다', async () => {
+  const root = tmpDir();
+  try {
+    const repo = gitRepo(root);
+    const log = path.join(root, 'argv.log');
+    const out: string[] = [];
+    const env = { PATH: process.env.PATH ?? '', WALTER_CLAUDE_BIN: fakeBin('fake-claude.mjs'), WALTER_CODEX_BIN: fakeBin('fake-codex.mjs'), WALTER_ARGV_LOG: log };
+    const orch = new Orchestrator({ repoPath: repo, out: (line) => out.push(line), env });
+    // .walter/가 없는 채로 시작한다: 설정은 기본 집사(claude)의 플래그로 만들어진다
+    const { code } = await orch.start('요청', { workers: ['mock'], backend: 'codex', dryRun: true });
+    const config = JSON.parse(fs.readFileSync(path.join(repo, '.walter', 'config.json'), 'utf8'));
+    assert.equal(config.butler.backend, 'claude');
+    assert.ok(config.butler.extraArgs.includes('--tools'), '설정에 남은 것은 claude용 플래그다');
+
+    const calls = argvLog(log).filter((argv) => argv[0] === 'exec' && !argv.includes('--help'));
+    assert.ok(calls.length > 0, '집사 두뇌로 codex exec를 불렀다');
+    for (const argv of calls) {
+      assert.deepEqual(argv.slice(2), ['--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral'], 'codex --help에서 확인한 플래그만');
+      assert.ok(argv[1]?.startsWith('너는 월터 집사단의 1번 집사'), '시스템 프롬프트는 앞에 붙여 한 프롬프트로');
+    }
+    assert.ok(out.some((line) => line.startsWith('[init]') && line.includes('집사 두뇌 codex') && line.includes('--sandbox read-only')), out.join('\n'));
+    // 가짜 codex는 JSON을 내지 않으므로 집사 출력 검증에서 멈춘다(전송 오류가 아니다: 플래그는 받아들여졌다)
+    assert.equal(code, 4);
+    assert.ok(out.some((line) => line.includes('TaskBrief 검증 실패')), out.join('\n'));
+  } finally {
+    rm(root);
+  }
 });

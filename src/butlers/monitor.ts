@@ -1,7 +1,7 @@
 import type { MonitorAction, MonitorDecision } from '../types.js';
 import { normalizeText } from '../util/inline.js';
 import {
-  type ButlerDef, SchemaError, bullets, obj, oneOf, renderBrief, section, str, strList, systemPrompt,
+  type ButlerDef, SchemaError, bullets, obj, oneOf, renderAnswers, renderBrief, section, str, strList, systemPrompt,
 } from './contract.js';
 
 const ACTIONS: readonly MonitorAction[] = ['KEEP', 'STEER', 'ABORT', 'ESCALATE'];
@@ -27,6 +27,7 @@ export const monitor: ButlerDef<MonitorDecision> = {
     'steerMessage는 수행원에게 그대로 전달되는 명령문. 무엇을 멈추고 무엇을 대신 하라고 1~3문장으로 쓴다.',
     '이미 한 지시를 반복하지 않는다.',
     '근거 없는 ABORT를 내지 않는다. "더 열심히" 같은 지시를 쓰지 않는다. 애매함을 피하려고 ESCALATE를 쓰지 않는다(위험 신호일 때만).',
+    '주인 답변 이력을 먼저 본다. 주인이 이미 확인하고 진행을 고른 위험 신호는 같은 이유로 다시 ESCALATE하지 않는다(새로운 위험일 때만 올린다). 주인의 메모·지시와 어긋나게 가고 있으면 STEER로 바로잡는다.',
   ], 'MonitorDecision', SCHEMA),
 
   buildUserMessage(ctx) {
@@ -49,6 +50,8 @@ export const monitor: ButlerDef<MonitorDecision> = {
       ] : '(관찰 없음)'),
       section('지난 관제 이후 수행원 이벤트', observation?.lines ?? ''),
       section('이미 내린 지시 (반복 금지)', bullets(state.steerMessages)),
+      ...(state.plan?.changes && state.plan.changes.length > 0 ? [section('중재로 덧붙은 지시 (수행원이 받은 것)', bullets(state.plan.changes))] : []),
+      section('주인 답변 이력', renderAnswers(state)),
       section('상한 사용량', `지시 ${state.steers}/${state.limits.maxSteersPerMilestone}, 중단 ${state.aborts}/${state.limits.maxAbortsPerMilestone}`),
     ].join('\n\n');
   },

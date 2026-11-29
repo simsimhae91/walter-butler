@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
 import { main } from '../src/cli.js';
+import { UsageError } from '../src/orchestrator.js';
 import { START, fx, gitRepo, harness, rm, sh, tmpDir } from './helpers/tmp.js';
 
 const HAPPY = () => ({
@@ -30,6 +31,9 @@ test('e2e 정상 완주: 질문 없음 → 마일스톤 2개 → 게이트 2회 
     assert.match(report, /runs\/r\d{4}-m1-work\/result\.json/);
     assert.match(report, /runs\/r\d{4}-m2-work\/result\.json/);
     assert.match(report, /## 회고/);
+    // "남은 것"은 이 목표에서 못 끝낸 일만. 다음 판의 집사에게 남기는 메모는 회고에 둔다
+    assert.match(report, /## 남은 것\n- 없음\n/);
+    assert.match(report, /## 회고\n- 교훈: [^\n]*\n- 다음 판 메모: 완료 조건에는/);
     // 끝났으면 주인이 할 일은 하나: 작업 브랜치를 받을지. 그 명령까지 적혀 있다
     assert.match(report, new RegExp(`## 주인이 정할 것\\n- 작업 브랜치를 받을지: \`git -C .* merge ${state.branch}\``));
 
@@ -128,16 +132,62 @@ test('--attach와 --max-hours: 첨부는 가려서 1번 집사에게만 인라�
   try {
     fs.writeFileSync(path.join(h.repo, 'notes.md'), '할 일 앱 메모\nAPI_KEY=abcd1234efgh5678\n');
     fs.writeFileSync(path.join(h.repo, '.env'), 'DB_PASSWORD=hunter2hunter2\n');
-    const { state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', { ...START, dryRun: true, allowDirty: true, maxHours: 1.5, attach: ['notes.md', '.env', 'missing.txt'] });
+    const { state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', { ...START, dryRun: true, allowDirty: true, maxHours: 1.5, attach: ['notes.md', '.env'] });
     assert.equal(state.limits.maxWallClockMs, 5400000);
+    const notes = path.join(h.repo, 'notes.md');
+    assert.deepEqual(state.attachments, [notes, path.join(h.repo, '.env')], '어디서 실행해도 같은 파일을 가리키게 절대 경로로 남긴다');
     const intent = h.runner.callsFor('intent')[0]?.userMessage ?? '';
-    assert.match(intent, /### notes\.md\n할 일 앱 메모\nAPI_KEY=\*\*\*/);
-    assert.match(intent, /### \.env\n\[비밀값 포함으로 제외\]/);
-    assert.match(intent, /### missing\.txt\n\[읽을 수 없음: /);
+    assert.ok(intent.includes(`### ${notes}\n할 일 앱 메모\nAPI_KEY=***`));
+    assert.ok(intent.includes(`### ${path.join(h.repo, '.env')}\n[비밀값 포함으로 제외]`));
     assert.ok(!h.runner.calls.some((c) => c.userMessage.includes('abcd1234efgh5678') || c.userMessage.includes('hunter2')), '비밀값은 어떤 집사 프롬프트에도 들어가지 않는다');
-    assert.ok(!(h.runner.callsFor('strategy')[0]?.userMessage ?? '').includes('### notes.md'));
+    assert.ok(!(h.runner.callsFor('strategy')[0]?.userMessage ?? '').includes('할 일 앱 메모'));
   } finally {
     h.cleanup();
+  }
+});
+
+test('--attach: 읽을 수 없는 첨부는 집사를 부르기 전에 거부하고, 읽은 첨부는 수행원 지시서에 경로로 실린다', async () => {
+  const h = harness(HAPPY());
+  try {
+    fs.writeFileSync(path.join(h.repo, 'notes.md'), '할 일 앱 메모\n');
+    fs.writeFileSync(path.join(h.repo, '.env'), 'DB_PASSWORD=hunter2hunter2\n');
+    // 주인이 준 자료 없이 몇 시간짜리 일을 시작하지 않는다: 경로 오타는 5초면 고친다
+    await assert.rejects(
+      () => h.orch.start('간단한 할 일 앱 CLI를 만들어줘', { ...START, allowDirty: true, attach: ['notes.md', 'missing.txt'] }),
+      (err: unknown) => err instanceof UsageError && err.message.includes(`첨부 파일을 읽을 수 없습니다: ${path.join(h.repo, 'missing.txt')}`),
+    );
+    assert.equal(h.runner.calls.length, 0);
+    assert.ok(!fs.existsSync(path.join(h.repo, '.walter', 'goals')), '목표도 만들지 않는다');
+
+    const { code } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', { ...START, allowDirty: true, attach: ['notes.md', '.env'] });
+    assert.equal(code, 0);
+    // 수행원은 worktree에서 돈다(커밋 안 된 notes.md는 거기 없다). 원문을 읽을 수 있게 절대 경로를 준다. .env는 가리키지 않는다
+    for (const order of h.adapter.starts) {
+      assert.ok(order.prompt.includes(`첨부(주인이 요청과 함께 준 원문): ${path.join(h.repo, 'notes.md')}`), order.prompt.slice(-400));
+      assert.ok(!order.prompt.includes(path.join(h.repo, '.env')));
+      assert.deepEqual(order.extraContextPaths, [path.join(h.repo, 'notes.md')]);
+    }
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('CLI: --attach의 상대 경로는 --repo가 아니라 명령을 친 폴더 기준이다', async () => {
+  const root = tmpDir();
+  try {
+    const repo = gitRepo(root);
+    fs.writeFileSync(path.join(root, 'spec.md'), '# 스펙\n');
+    const out: string[] = [];
+    const io = { out: (line: string) => out.push(line), err: (line: string) => out.push(`ERR ${line}`), env: { PATH: process.env.PATH ?? '', WALTER_MOCK_SCENARIO: 'demo' }, cwd: root };
+    assert.equal(await main(['run', '요청', '--worker', 'mock', '--dry-run', '--repo', 'repo', '--attach', 'spec.md'], io), 0, out.join('\n'));
+    const goals = fs.readdirSync(path.join(repo, '.walter', 'goals'));
+    const state = JSON.parse(fs.readFileSync(path.join(repo, '.walter', 'goals', goals[0] ?? '', 'goal.json'), 'utf8'));
+    assert.deepEqual(state.attachments, [path.join(root, 'spec.md')]);
+    out.length = 0;
+    assert.equal(await main(['run', '요청', '--worker', 'mock', '--dry-run', '--repo', 'repo', '--attach', 'nope.md'], io), 2);
+    assert.match(out.join('\n'), /ERR 사용법 오류: 첨부 파일을 읽을 수 없습니다: .*nope\.md/);
+  } finally {
+    rm(root);
   }
 });
 

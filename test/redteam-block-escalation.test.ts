@@ -62,6 +62,11 @@ test('착수 전 BLOCK → 중재 ASK_OWNER → 코드 3 + 질문 카드 → app
     assert.deepEqual(done.state.plan?.changes, ['node --test 출력에 tests 2 이상, fail 0이 찍혀야 완료로 본다', '검증 명령의 출력을 최종 보고에 그대로 남긴다']);
     assert.match(fs.readFileSync(path.join(h.goalDir(done.state), 'plan.md'), 'utf8'), /## 중재로 덧붙은 지시\n- node --test 출력에 tests 2 이상/);
     assert.match(h.adapter.starts[0]?.prompt ?? '', /## 반드시 반영할 변경 \(중재 결정\)\n- node --test 출력에 tests 2 이상/);
+    // 주인의 메모는 5번 집사가 옮겨 적기를 기다리지 않고 수행원 지시서에 그대로 실린다
+    for (const order of h.adapter.starts) {
+      assert.match(order.prompt, /## 주인이 직접 한 말[^\n]*\n- "계획을 레드팀 지적대로 줄일까요\?" → 1\) 레드팀안 반영 \/ 메모: 성능 측정은 빼고/);
+    }
+    assert.match(h.runner.callsFor('retro')[0]?.userMessage ?? '', /질문 "계획을 레드팀 지적대로 줄일까요\?" → 답: 1\) 레드팀안 반영 .* \/ 메모: 성능 측정은 빼고/);
     assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'work'], ['m2', 'work']]);
 
     // 같은 질문을 다시 만들지 않았다

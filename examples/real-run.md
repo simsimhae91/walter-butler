@@ -59,7 +59,7 @@ $ cd <repo>/.walter/worktrees/g-20261129-2027-291c && node hello.mjs 월터 && n
 ℹ fail 0
 ```
 
-`REPORT.md` 본문(집사들이 쓴 그대로):
+`REPORT.md` 본문(집사들이 쓴 그대로). 이 기록을 남긴 뒤 리포트 두 곳이 바뀌었다: 끝난 목표의 "주인이 정할 것"에는 작업 브랜치를 받는 `git merge` 명령이 항상 들어가고, "다음 판 메모"는 "남은 것"이 아니라 "회고"에 실린다. 아래는 그때 출력 그대로다.
 
 ```markdown
 # hello.mjs를 만들어 `node hello.mjs 월터` 실행 시 `안녕하세요, 월터 님`을 출력하게 하고, node --test로 도는 테스트를 하나 추가한다. — DONE

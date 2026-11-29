@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { monitor } from '../src/butlers/index.js';
+import { gate, monitor } from '../src/butlers/index.js';
 import { SchemaError } from '../src/butlers/contract.js';
+import { composeOrder } from '../src/orchestrator/effects.js';
 import { reduce } from '../src/orchestrator/reducer.js';
-import type { GoalState } from '../src/types.js';
-import { at, ctxFor, feed, fx, kinds, progress, reported, runningState } from './helpers/tmp.js';
+import { Store } from '../src/store.js';
+import type { GoalState, Milestone } from '../src/types.js';
+import { at, ctxFor, feed, finished, fx, kinds, progress, reported, runningState } from './helpers/tmp.js';
 
 const stalls = (state: GoalState, count: number): GoalState => {
   let next = state;
@@ -124,4 +126,29 @@ test('관제 출력 계약: 이미 한 지시의 반복, 근거 없는 ABORT, �
   assert.throws(() => monitor.validate({ ...fx('monitor-keep'), action: 'PAUSE' }, ctxFor(state, 'tick')), SchemaError);
   const keep = monitor.validate({ ...fx('monitor-keep'), steerMessage: '쓸데없는 값' }, ctxFor(state, 'tick'));
   assert.equal(keep.steerMessage, null);
+});
+
+test('주인이 실행 중에 넣은 지시는 마일스톤이 바뀌어도 남는다: 다음 수행원 지시서와 집사 프롬프트에 실린다', () => {
+  const said = 'TypeScript 말고 순수 JS로만 써라';
+  const store = new Store('/tmp/repo');
+  let state = reduce(runningState(), { type: 'OWNER_STEER', at: at(3), text: said }).state;
+  assert.deepEqual(state.steerMessages, [said]);
+  // 같은 마일스톤 안에서는 "이미 받은 지시"에 한 번만 나온다
+  const m1 = state.plan?.milestones[0] as Milestone;
+  const retry = composeOrder(state, m1, 'retry', state.currentRun?.runId ?? '', store).prompt;
+  assert.match(retry, new RegExp(`## 이미 받은 지시 \\(다시 어기지 말 것\\)\\n- ${said}`));
+  assert.ok(!retry.includes('## 주인이 직접 한 말'));
+
+  state = feed([
+    finished(state), reported('redteam', 'post', fx('redteam-post-pass'), 21), reported('gate', 'milestone', fx('gate-pass-m1'), 22),
+  ], state).state;
+  assert.equal(state.currentRun?.milestoneId, 'm2');
+  assert.deepEqual(state.steerMessages, [], '3번 집사의 궤도 수정은 마일스톤 단위라 비운다');
+  assert.deepEqual(state.ownerSteers?.map((s) => [s.milestoneId, s.text]), [['m1', said]], '주인의 지시는 목표 전체에 남는다');
+  const m2 = state.plan?.milestones[1] as Milestone;
+  const next = composeOrder(state, m2, 'work', state.currentRun?.runId ?? '', store).prompt;
+  assert.match(next, new RegExp(`## 주인이 직접 한 말[^\\n]*\\n- 실행 중 지시\\(m1\\): ${said}`));
+  // 집사도 안다: 주인이 방향을 바꿨는데 계획 문구만 보고 반려하거나 되묻지 않게
+  assert.match(gate.buildUserMessage(ctxFor(state, 'milestone')), new RegExp(`## 주인 답변 이력\\n- 실행 중 지시\\(m1\\): ${said}`));
+  assert.match(monitor.buildUserMessage(ctxFor(state, 'tick')), new RegExp(`## 주인 답변 이력\\n- 실행 중 지시\\(m1\\): ${said}`));
 });

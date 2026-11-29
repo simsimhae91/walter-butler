@@ -83,7 +83,23 @@ export class Orchestrator {
     return adapter;
   }
 
-  private runnerFor(backend: ButlerBackend, goalId: string, config: WalterConfig, workdir: string): ButlerRunner {
+  /**
+   * 집사 두뇌 CLI에 넘길 모델·플래그. 설정의 butler 블록은 butler.backend용이다.
+   * 다른 백엔드로 부를 때(--backend, 또는 그렇게 시작한 목표의 resume)는 그 값을 넘기지 않고,
+   * 그 CLI의 --help에서 다시 정한다(claude용 플래그를 codex에 넘기면 호출이 전부 실패한다).
+   */
+  private async butlerCli(backend: 'claude' | 'codex', config: WalterConfig): Promise<{ butler: WalterConfig['butler']; note: string | null }> {
+    if (backend === config.butler.backend) return { butler: config.butler, note: null };
+    const fresh: WalterConfig = { ...config, butler: { ...DEFAULT_CONFIG.butler, backend, timeoutMs: config.butler.timeoutMs } };
+    const detected = await detectConfig(fresh, this.env, ['butler']);
+    const flags = detected.config.butler.extraArgs.map((arg) => arg || '""').join(' ') || '(플래그 없음)';
+    return {
+      butler: detected.config.butler,
+      note: `집사 두뇌 ${backend}: ${flags} — 설정(${this.store.configPath})의 butler는 ${config.butler.backend}용이라 넘기지 않고, ${backend} --help에서 확인한 값을 씁니다`,
+    };
+  }
+
+  private async runnerFor(backend: ButlerBackend, goalId: string, config: WalterConfig, workdir: string, announce: boolean): Promise<ButlerRunner> {
     if (this.opts.runner) return this.opts.runner;
     if (backend === 'mock') {
       // 시나리오는 목표에 남긴다: approve·resume·retro를 환경변수 없이 쳐도 같은 스크립트를 이어서 읽는다
@@ -93,22 +109,24 @@ export class Orchestrator {
       if (scenario !== saved) this.store.writeGoalFile(goalId, 'mock-scenario', `${scenario}\n`);
       return new MockButlerRunner(queues, this.store.goalFile(goalId, 'mock-cursor.json'));
     }
+    const { butler, note } = await this.butlerCli(backend, config);
+    if (note && announce) this.out(`${tag('init')}${note}`);
     return new CliButlerRunner({
       backend,
       bin: binFor(backend, { env: this.env, config: config.adapters[backend] }),
-      model: config.butler.model,
-      extraArgs: config.butler.extraArgs,
-      systemPromptFlag: config.butler.systemPromptFlag ?? null,
+      model: butler.model,
+      extraArgs: butler.extraArgs,
+      systemPromptFlag: butler.systemPromptFlag ?? null,
       cwd: fs.existsSync(workdir) ? workdir : this.store.repoPath,
       env: this.env,
     });
   }
 
-  private build(state: GoalState | null, goalId: string, backend: ButlerBackend, workers: WorkerId[], workdir: string): Engine {
+  private async build(state: GoalState | null, goalId: string, backend: ButlerBackend, workers: WorkerId[], workdir: string): Promise<Engine> {
     const config = this.store.loadConfig();
     const deps: EngineDeps = {
       store: this.store,
-      runner: this.runnerFor(backend, goalId, config, workdir),
+      runner: await this.runnerFor(backend, goalId, config, workdir, state === null),
       adapterFor: (id) => this.adapterFor(id, config),
       clock: this.clock,
       out: this.out,
@@ -154,6 +172,13 @@ export class Orchestrator {
 
   async start(request: string, o: StartOptions = {}): Promise<Outcome> {
     if (!request.trim()) throw new UsageError('요청문이 비어 있습니다');
+    // 주인이 준 자료를 읽지 못한 채로 몇 시간짜리 일을 시작하지 않는다. 집사를 부르기 전에 확인한다
+    const attachments = (o.attach ?? []).map((file) => path.resolve(this.store.repoPath, file));
+    for (const file of attachments) {
+      if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile() || readText(file) === null) {
+        throw new UsageError(`첨부 파일을 읽을 수 없습니다: ${file}`);
+      }
+    }
     const workers = o.workers ?? DEFAULT_WORKERS;
     for (const id of workers) if (!ALL_WORKERS.includes(id)) throw new UsageError(`모르는 수행원: ${id} (sz, claude, codex, mock 중에서)`);
     const real = workers.filter((id): id is 'sz' | 'claude' | 'codex' => id !== 'mock');
@@ -187,10 +212,10 @@ export class Orchestrator {
     return this.locked(goalId, async () => {
       const where = space.branch ? `worktree ${path.relative(this.store.repoPath, space.workdir) || '.'} · branch ${space.branch}` : space.note;
       this.out(`${tag('init')}goal ${goalId} · ${where}`);
-      const engine = this.build(null, goalId, backend, workers, space.workdir);
+      const engine = await this.build(null, goalId, backend, workers, space.workdir);
       const code = await engine.run([{
         type: 'GOAL_CREATED', at: at.toISOString(), goalId, request, repoPath: this.store.repoPath,
-        workdir: space.workdir, branch: space.branch, limits, workers, backend, dryRun: o.dryRun ?? false, attachments: o.attach ?? [],
+        workdir: space.workdir, branch: space.branch, limits, workers, backend, dryRun: o.dryRun ?? false, attachments,
       }]);
       return { code, state: engine.state as GoalState };
     });
@@ -225,7 +250,7 @@ export class Orchestrator {
     const recovered = this.store.recover(id, this.now());
     for (const note of recovered.notes) this.out(`${tag('recover')}${note}`);
     const state = recovered.state;
-    const engine = this.build(state, id, state.butlerBackend, state.workers, state.workdir);
+    const engine = await this.build(state, id, state.butlerBackend, state.workers, state.workdir);
     for (const effect of recovered.effects) await engine.effects.run(effect, state); // 복구가 올린 질문 카드
     return { state, engine, asked: recovered.effects.length > 0 };
   }

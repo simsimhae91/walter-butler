@@ -7,6 +7,7 @@ import { intent } from '../src/butlers/index.js';
 import { main } from '../src/cli.js';
 import { cleanupStaleWorkers } from '../src/orchestrator.js';
 import { reduce } from '../src/orchestrator/reducer.js';
+import { renderStatus } from '../src/report.js';
 import { CorruptError, Store } from '../src/store.js';
 import type { GoalState, WalterEvent } from '../src/types.js';
 import { LockedError } from '../src/util/fsx.js';
@@ -189,6 +190,23 @@ test('append는 seq가 이어지지 않으면 쓰지 않는다', () => {
   }
 });
 
+test('status의 최근 이벤트: 박동(TICK)은 빼고, 수행원 관찰에는 숫자를 붙인다', () => {
+  const root = tmpDir();
+  try {
+    const store = new Store(root);
+    store.init();
+    const states = write(store, TEN(root).slice(0, 8));
+    const text = renderStatus(states[7] as GoalState, store.readEvents(GOAL).lines, new Date(at(13)));
+    const recent = text.slice(text.indexOf('최근 이벤트'), text.indexOf('열린 질문')).trim().split('\n');
+    assert.equal(recent.length, 6, '제목 + 5건');
+    assert.ok(!recent.some((line) => line.includes('TICK')), '수행원이 도는 동안 최근 5건이 박동으로 채워지면 읽을 것이 없다');
+    assert.match(recent[3] ?? '', /#5 \d\d:\d\d:\d\d WORKER_PROGRESS · 새 커밋 1 · 변경 파일 1 · 새 로그 0줄/);
+    assert.match(recent[4] ?? '', /#6 \d\d:\d\d:\d\d WORKER_PROGRESS · 새 커밋 0 · 변경 파일 1 · 새 로그 3줄/);
+  } finally {
+    rm(root);
+  }
+});
+
 const AFTER_CRASH = () => ({
   redteam: [fx('redteam-post-pass'), fx('redteam-post-pass')],
   gate: [fx('gate-pass-m1'), fx('gate-pass-m2')],
@@ -218,6 +236,7 @@ test('엔진이 RUNNING 중에 죽은 목표: resume이 같은 마일스톤을 �
     assert.equal(state.phase, 'DONE');
     assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'retry'], ['m2', 'work']]);
     assert.deepEqual(h.adapter.handles[0]?.steers, ['README부터 써라']);
+    assert.match(h.adapter.starts[1]?.prompt ?? '', /## 주인이 직접 한 말[^\n]*\n- 실행 중 지시\(m1\): README부터 써라/, '주인의 지시는 다음 마일스톤의 수행원에게도 간다');
     assert.deepEqual([state.inboxCursor, state.steers], [1, 0], '주인 지시는 집사의 지시 상한을 쓰지 않는다');
     assert.deepEqual(h.events(state).map((line) => line.seq), h.events(state).map((_, i) => i + 1));
     assert.ok(h.out.some((line) => line.startsWith('[resume]') && line.includes('RUNNING에서 이어 갑니다')));

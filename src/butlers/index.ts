@@ -18,7 +18,7 @@ export const BUTLERS: { [K in ButlerId]: ButlerDef<ReportOf<K>> } = {
 export const SEATS: ButlerId[] = ['intent', 'strategy', 'monitor', 'redteam', 'arbiter', 'gate', 'retro'];
 
 export { arbiter, gate, intent, monitor, redteam, retro, strategy };
-export { consult, gateCriteria } from './contract.js';
+export { consult, gateCriteria, ownerWordsForWorker } from './contract.js';
 export type { ButlerContext, ButlerDef, EvidenceFacts, RunObservation, WorkerStatus } from './contract.js';
 export { enforceGate, citesWorkerResult } from './gate.js';
 export { enforceArbiter } from './arbiter.js';

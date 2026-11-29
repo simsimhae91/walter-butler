@@ -139,7 +139,6 @@ export function renderReport(state: GoalState, lines: EventLine[], scope: 'miles
     remaining.push(...left);
   }
   if (state.gate?.verdict === 'REJECT') remaining.push(...state.gate.missing.map((m) => `반려 사유 미해결: ${m}`));
-  remaining.push(...(state.retro?.nextTimeNotes ?? []).map((note) => `다음 판 메모: ${note}`));
   const asks = [...(state.pendingQuestion ? [state.pendingQuestion] : []), ...state.questionQueue]
     .map((q) => `질문 카드 ${q.id} 참조 — ${q.question} (walter approve ${q.id} --choose N)`);
   if (state.phase === 'BLOCKED') asks.push('이어 가려면 `walter resume`, 그만두려면 그대로 둡니다.');
@@ -164,6 +163,8 @@ export function renderReport(state: GoalState, lines: EventLine[], scope: 'miles
   if (state.retro) {
     parts.push(`## 회고\n${list([
       ...state.retro.lessons.map((l) => `교훈: ${l}`),
+      // 다음 판의 1·2번 집사에게 남기는 메모다. 이 목표에서 못 끝낸 일이 아니므로 "남은 것"에 두지 않는다
+      ...state.retro.nextTimeNotes.map((note) => `다음 판 메모: ${note}`),
       ...state.retro.profileAdditions.map((a) => `프로파일 반영(${SECTION_HEADINGS[a.section]}): ${a.text}`),
     ])}`);
   }
@@ -187,8 +188,11 @@ export function renderStatus(state: GoalState, lines: EventLine[], now: Date): s
   const total = state.plan?.milestones.length ?? 0;
   const milestone = state.plan?.milestones[state.milestoneIndex];
   const elapsed = now.getTime() - Date.parse(state.budgetStartedAt);
-  const recent = lines.slice(-5).map(({ seq, at, event }) => {
-    const what = event.type === 'BUTLER_REPORTED' ? `${event.payload.role}(${event.purpose})` : '';
+  // TICK은 시간 상한만 재는 박동이라 알려 주는 것이 없다. 수행원이 도는 동안 최근 5건이 박동으로 채워지지 않게 뺀다
+  const recent = lines.filter(({ event }) => event.type !== 'TICK').slice(-5).map(({ seq, at, event }) => {
+    const what = event.type === 'BUTLER_REPORTED' ? `${event.payload.role}(${event.purpose})`
+      : event.type === 'WORKER_PROGRESS' ? `· 새 커밋 ${event.newCommits} · 변경 파일 ${event.filesTouched} · 새 로그 ${event.newLines}줄`
+      : '';
     return `  #${seq} ${at.slice(11, 19)} ${event.type}${what ? ` ${what}` : ''}`;
   });
   const open = [...(state.pendingQuestion ? [state.pendingQuestion] : []), ...state.questionQueue];

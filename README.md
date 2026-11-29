@@ -37,7 +37,7 @@ walter status --repo ./examples/demo-repo
 실제 실행 로그(`WALTER_MOCK_DELAY_MS=400`, 관찰 주기 0.3초):
 
 ```
-[init]       goal g-20261129-2033-2d95 · worktree .walter/worktrees/g-20261129-2033-2d95 · branch walter/g-20261129-2033-2d95
+[init]       goal g-20261129-2215-d5ae · worktree .walter/worktrees/g-20261129-2215-d5ae · branch walter/g-20261129-2215-d5ae
 [1 intent]   완료 기준 2개, 가정 2개, 질문 0개
 [2 strategy] m1 mock / m2 mock
 [4 redteam]  pre WARN (f1: c2는 테스트가 0개여도 통과로 보일 수 있다)
@@ -60,7 +60,7 @@ walter status --repo ./examples/demo-repo
 [4 redteam]  post PASS
 [6 gate]     PASS · m2.d1 m2.d2 c1 c2 확인
 [7 retro]    프로파일 0줄 추가 · 교훈 1개
-[done]       00:00 · <repo>/.walter/goals/g-20261129-2033-2d95/REPORT.md
+[done]       00:00 · <repo>/.walter/goals/g-20261129-2215-d5ae/REPORT.md
 ```
 
 ## 실제 수행원으로 쓰기
@@ -90,7 +90,8 @@ walter run "<요청문>"   # 기본 후보: sz, claude, codex 중 쓸 수 있는
 - **Claude Code 세션 안에서 실행해도 된다.** walter가 띄우는 CLI는 부모 세션의 변수(`CLAUDE_CODE_SESSION_ID` 등)를 물려받지 않는 새 세션이다.
 
 - **`sz`는 기본으로 꺼져 있다.** `/sz` 플러그인이 깔렸는지 CLI로 확인할 방법이 없어서다. `walter run --worker sz`로 지목하면 켜지고(설정에 남는다), 저장소에 `.sz/`가 있으면 켠 것으로 본다.
-- 집사 두뇌는 기본 `claude -p`다. `--backend codex` 또는 `.walter/config.json`의 `butler.backend`로 바꾼다.
+- 집사 두뇌는 기본 `claude -p`다. `--backend codex`는 그 목표에만 codex를 쓴다. 이때 설정에 적힌 집사 플래그·모델(claude용)은 넘기지 않고 codex `--help`에서 확인한 값을 쓴다. 계속 codex를 쓰려면 `.walter/config.json`의 `butler.backend`와 `butler.extraArgs`를 함께 바꾼다(위 표의 codex 줄).
+- **첨부(`--attach`)** 의 상대 경로는 명령을 친 폴더 기준이다. 읽을 수 없으면 집사를 부르기 전에 코드 2로 끝난다. 본문(8KB까지)은 1번 집사에게 인라인하고, 수행원에게는 지시서에 절대 경로로 알려 준다(`.env`는 어느 쪽에도 넣지 않는다).
 
 ## 7인 집사
 
@@ -127,8 +128,8 @@ INTAKE(1) → PLAN(2) → PRE_REDTEAM(4) ─PASS──────────�
 | `walter init [--repo path]` | `.walter/`와 `owner-profile.md` 골격, 설정 기본값(이미 있으면 건드리지 않는다. 기본값을 다시 받으려면 `config.json`을 지우고 실행) | 0 |
 | `walter run <요청문> [--repo path] [--worker sz,claude,codex,mock] [--backend claude\|codex\|mock] [--dry-run] [--max-hours N] [--allow-dirty] [--attach 파일]...` | 새 목표를 만들어 끝까지 돈다. `--dry-run`은 계획과 착수 전 검증까지만 | 0 / 3 / 4 / 2 |
 | `walter resume [goalId]` | 멈춘 목표를 이어 간다(질문 답변 뒤, 중단 뒤, 프로세스가 죽은 뒤) | 0 / 3 / 4 / 2 |
-| `walter status [goalId] [--json]` | 단계, 마일스톤, 상한 사용량, 최근 이벤트 5건, 열린 질문. `--json`은 `GoalState` 그대로 | 0 |
-| `walter steer <문구> [--goal id] [--abort]` | 도는 수행원에게 지시를 넣는다(다음 관찰에 반영). `--abort`는 멈추고 중단 확인을 받는다 | 0 |
+| `walter status [goalId] [--json]` | 단계, 마일스톤, 상한 사용량, 최근 이벤트 5건(시간 박동 `TICK` 제외), 열린 질문. `--json`은 `GoalState` 그대로 | 0 |
+| `walter steer <문구> [--goal id] [--abort]` | 도는 수행원에게 지시를 넣는다(다음 관찰에 반영). 이후 마일스톤의 지시서와 집사 판단에도 남는다. `--abort`는 멈추고 중단 확인을 받는다 | 0 |
 | `walter approve <questionId> [--choose N] [--note "..."] [--resume]` | 질문 카드에 답한다. `--resume`을 붙이면 바로 이어서 실행 | 0 / 3 / 4 |
 | `walter retro [goalId] [--feedback "좋다/별로/이건 빼줘"]` | 끝난 목표에 피드백을 붙여 프로파일을 갱신. 피드백 없이 부르면 지난 회고를 보여 준다 | 0 |
 | `walter doctor` | node·git·수행원·집사 두뇌 점검 표. 없는 것이 있어도 실패하지 않는다 | 0 |
@@ -167,6 +168,8 @@ $ walter resume
 
 - **집사가 만든 질문**(1번의 브리프 질문, 5번의 `ASK_OWNER`): 답과 메모를 들고 그 집사를 다시 부른다. `--note`만으로도 답할 수 있다.
 - **엔진이 만든 질문**(상한 도달, 위험 신호, 권한에 막힌 수행원, 잘린 로그): 선택지마다 갈 곳이 정해져 있어 `--choose`가 필요하다. "한 번 더"는 그 한 번의 실행이다. 또 상한에 걸리면 또 묻는다.
+
+주인이 한 말은 한 번이면 된다. 답과 메모(`--note`), `walter steer`로 넣은 지시는 이후 모든 집사 호출에 "주인 답변 이력"으로 들어가고, 메모와 지시는 그 뒤의 수행원 지시서에도 "주인이 직접 한 말"로 실린다(마일스톤이 바뀌어도 남는다).
 
 상한: 관제 주기 4관찰(관찰 간격 15초), 정체 6관찰, 지시 3회, 중단 2회, 게이트 반려 3회, 시도 4회(마일스톤당), 재계획 2회, 전체 4시간. `.walter/config.json`의 `limits`로 바꾼다. 주인을 기다린 시간은 4시간에서 뺀다. 집사 호출 하나의 제한 시간은 `butler.timeoutMs`(기본 300초).
 

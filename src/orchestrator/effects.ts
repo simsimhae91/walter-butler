@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { renderWorkerEvent } from '../adapters/types.js';
-import { BUTLERS, consult } from '../butlers/index.js';
+import { BUTLERS, consult, ownerWordsForWorker } from '../butlers/index.js';
 import type { ButlerContext, ButlerDef, EvidenceFacts, RunObservation, WorkerStatus } from '../butlers/index.js';
 import { eventDigest, butlerTag, renderBriefMd, renderPlanMd, renderQuestionCard, renderReport, renderRetroMd, tag } from '../report.js';
 import type { ButlerRunner } from '../runners/types.js';
@@ -15,7 +15,7 @@ import {
   branchCommitCount, commitsSince, diffStat, filesChangedSince, headCommit, isRepoRoot, listRepoFiles, repoSnapshot,
 } from '../util/diff.js';
 import { atomicWrite, ensureDir, readText } from '../util/fsx.js';
-import { inlineFile, latestErrorRepeat, maskSecrets, tailClip } from '../util/inline.js';
+import { inlineFile, isEnvFile, latestErrorRepeat, maskSecrets, tailClip } from '../util/inline.js';
 import type { Clock } from '../util/time.js';
 import { hhmm } from '../util/time.js';
 
@@ -54,6 +54,9 @@ export function composeOrder(state: GoalState, milestone: Milestone, reason: Wor
   };
   const forbidden = [...(brief?.nonGoals ?? []), ...(brief?.constraints ?? [])];
   const changes = state.plan?.changes ?? [];
+  const said = ownerWordsForWorker(state);
+  // 수행원은 worktree에서 돈다. 주인이 준 원문을 직접 읽을 수 있게 경로를 준다(.env는 가리키지 않는다)
+  const attached = state.attachments.filter((file) => !isEnvFile(file));
   const prompt = [
     `# 지시서 — ${milestone.id} ${milestone.title}`,
     `(목표 ${state.goalId} · 시도 ${state.attempt} · ${REASON_LABEL[reason]})`,
@@ -63,6 +66,7 @@ export function composeOrder(state: GoalState, milestone: Milestone, reason: Wor
     ...(changes.length > 0 ? [`## 반드시 반영할 변경 (중재 결정)\n${changes.map((c) => `- ${c}`).join('\n')}`] : []),
     ...(fixes.length > 0 ? [`## 이번에 고칠 것\n${fixes.join('\n\n')}`] : []),
     ...(state.steerMessages.length > 0 ? [`## 이미 받은 지시 (다시 어기지 말 것)\n${state.steerMessages.map((m) => `- ${m}`).join('\n')}`] : []),
+    ...(said.length > 0 ? [`## 주인이 직접 한 말 (이 마일스톤에 해당하면 그대로 따른다)\n${said.map((s) => `- ${s}`).join('\n')}`] : []),
     `## 다음은 하지 말 것\n${forbidden.length > 0 ? forbidden.map((f) => `- ${f}`).join('\n') : '- (브리프에 적힌 금지 사항 없음)'}`,
     [
       '## 작업 규칙',
@@ -75,14 +79,17 @@ export function composeOrder(state: GoalState, milestone: Milestone, reason: Wor
       `- ${milestone.maxMinutes}분 안에 끝내지 못하면 멈추고, 어디까지 했고 무엇이 막혔는지 보고한다.`,
       '- 끝나면 최종 보고에 "무엇을 했나 / 실행한 검증 명령과 그 출력 / 남은 것"을 적는다. 문지기는 이 출력을 근거로 판정한다.',
     ].join('\n'),
-    `참고 파일: 브리프 ${store.goalFile(state.goalId, 'brief.md')} · 계획 ${store.goalFile(state.goalId, 'plan.md')}`,
+    [
+      `참고 파일: 브리프 ${store.goalFile(state.goalId, 'brief.md')} · 계획 ${store.goalFile(state.goalId, 'plan.md')}`,
+      ...(attached.length > 0 ? [`첨부(주인이 요청과 함께 준 원문): ${attached.join(' · ')} — 세부는 여기서 확인하고, 범위는 이 지시서를 따른다.`] : []),
+    ].join('\n'),
   ].join('\n\n');
   return {
     goalId: state.goalId, milestoneId: milestone.id, attempt: state.attempt, worker: milestone.worker, reason, prompt,
     workdir: state.workdir,
     briefPath: store.goalFile(state.goalId, 'brief.md'),
     planPath: store.goalFile(state.goalId, 'plan.md'),
-    extraContextPaths: state.attachments,
+    extraContextPaths: attached,
     maxMinutes: milestone.maxMinutes,
     steerMessages: [...state.steerMessages],
     runId,

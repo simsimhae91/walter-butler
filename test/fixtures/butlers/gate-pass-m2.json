@@ -25,5 +25,5 @@
   ],
   "missing": [],
   "reworkOrder": null,
-  "ownerSummary": "할 일 CLI(todo.mjs)가 add / list / done으로 동작합니다.\n확인: add 뒤 list에 '우유' 출력, node --test 2개 통과.\n남은 것: 없음.\n주인이 정할 것: 없음."
+  "ownerSummary": "할 일 CLI(todo.mjs)가 add / list / done으로 동작합니다.\n확인: add 뒤 list에 '우유' 출력, node --test 2개 통과.\n남은 것: 없음.\n주인이 정할 것: 작업 브랜치를 원래 브랜치에 병합할지."
 }

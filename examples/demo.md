@@ -88,7 +88,7 @@ $ echo $?
 
 ```
 $ WALTER_MOCK_DELAY_MS=400 walter run "간단한 할 일 앱 CLI를 만들어줘" --worker mock --repo <demo-repo>
-[init]       goal g-20261129-2033-2d95 · worktree .walter/worktrees/g-20261129-2033-2d95 · branch walter/g-20261129-2033-2d95
+[init]       goal g-20261129-2215-d5ae · worktree .walter/worktrees/g-20261129-2215-d5ae · branch walter/g-20261129-2215-d5ae
 [1 intent]   완료 기준 2개, 가정 2개, 질문 0개
 [2 strategy] m1 mock / m2 mock
 [4 redteam]  pre WARN (f1: c2는 테스트가 0개여도 통과로 보일 수 있다)
@@ -111,7 +111,7 @@ $ WALTER_MOCK_DELAY_MS=400 walter run "간단한 할 일 앱 CLI를 만들어줘
 [4 redteam]  post PASS
 [6 gate]     PASS · m2.d1 m2.d2 c1 c2 확인
 [7 retro]    프로파일 0줄 추가 · 교훈 1개
-[done]       00:00 · <demo-repo>/.walter/goals/g-20261129-2033-2d95/REPORT.md
+[done]       00:00 · <demo-repo>/.walter/goals/g-20261129-2215-d5ae/REPORT.md
 $ echo $?
 0
 ```
@@ -125,7 +125,7 @@ $ echo $?
 - 할 일 CLI(todo.mjs)가 add / list / done으로 동작합니다.
 - 확인: add 뒤 list에 '우유' 출력, node --test 2개 통과.
 - 남은 것: 없음.
-- 주인이 정할 것: 없음.
+- 주인이 정할 것: 작업 브랜치를 원래 브랜치에 병합할지.
 - m1 저장소 계층과 테스트 (mock, 시도 1) — 게이트 통과
 - m2 CLI 진입점과 사용법 (mock, 시도 1) — 게이트 통과
 
@@ -142,33 +142,34 @@ $ echo $?
 - 중재: pre WARN → PROCEED_WITH_CHANGES (근거: c2: 테스트 0개로도 통과하는 구멍을 막아야 한다. 계획을 다시 짤 만큼은 아니다.) (seq 5)
 
 ## 결과물 위치
-- 브랜치 `walter/g-20261129-2033-2d95` · 커밋 2개
-- 작업 폴더 `<demo-repo>/.walter/worktrees/g-20261129-2033-2d95`
-- 확인: `git -C <demo-repo> log --oneline walter/g-20261129-2033-2d95 -n 2`
+- 브랜치 `walter/g-20261129-2215-d5ae` · 커밋 2개
+- 작업 폴더 `<demo-repo>/.walter/worktrees/g-20261129-2215-d5ae`
+- 확인: `git -C <demo-repo> log --oneline walter/g-20261129-2215-d5ae -n 2`
 
 ## 남은 것
-- 다음 판 메모: 완료 조건에는 '통과'가 아니라 찍혀야 할 출력 문구를 적는다
+- 없음
 
 ## 주인이 정할 것
-- 작업 브랜치를 받을지: `git -C <demo-repo> merge walter/g-20261129-2033-2d95` (받지 않으려면 그대로 둡니다. walter는 병합·push를 하지 않습니다)
+- 작업 브랜치를 받을지: `git -C <demo-repo> merge walter/g-20261129-2215-d5ae` (받지 않으려면 그대로 둡니다. walter는 병합·push를 하지 않습니다)
 
 ## 회고
 - 교훈: 검증 명령의 출력을 보고에 남기게 하니 문지기가 한 번에 판정했다
+- 다음 판 메모: 완료 조건에는 '통과'가 아니라 찍혀야 할 출력 문구를 적는다
 ```
 
 ```
 $ walter status --repo <demo-repo>
-목표  g-20261129-2033-2d95 · 할 일을 추가·목록·완료 처리하는 Node CLI(todo.mjs)를 만든다.
+목표  g-20261129-2215-d5ae · 할 일을 추가·목록·완료 처리하는 Node CLI(todo.mjs)를 만든다.
 단계  DONE · m2 "CLI 진입점과 사용법" (2/2) · 수행원 mock · 시도 1
 진행  완료한 마일스톤 2개 / 2개
 상한  지시 0/3 · 중단 0/2 · 반려 0/3 · 시도 1/4 · 재계획 0/2 · 시간 00:00/04:00
-작업  브랜치 walter/g-20261129-2033-2d95 · <demo-repo>/.walter/worktrees/g-20261129-2033-2d95
+작업  브랜치 walter/g-20261129-2215-d5ae · <demo-repo>/.walter/worktrees/g-20261129-2215-d5ae
 최근 이벤트
-  #40 11:33:16 TICK
-  #41 11:33:16 WORKER_FINISHED
-  #42 11:33:17 BUTLER_REPORTED redteam(post)
-  #43 11:33:17 BUTLER_REPORTED gate(milestone)
-  #44 11:33:17 BUTLER_REPORTED retro(retro)
+  #39 13:15:19 WORKER_PROGRESS · 새 커밋 0 · 변경 파일 3 · 새 로그 1줄
+  #41 13:15:19 WORKER_FINISHED
+  #42 13:15:20 BUTLER_REPORTED redteam(post)
+  #43 13:15:20 BUTLER_REPORTED gate(milestone)
+  #44 13:15:20 BUTLER_REPORTED retro(retro)
 열린 질문
   (없음)
 $ echo $?
@@ -179,13 +180,13 @@ $ echo $?
 
 ```json
 {
-  "goalId": "g-20261129-2033-2d95",
+  "goalId": "g-20261129-2215-d5ae",
   "seq": 44,
   "phase": "DONE",
   "request": "간단한 할 일 앱 CLI를 만들어줘",
   "repoPath": "<demo-repo>",
-  "workdir": "<demo-repo>/.walter/worktrees/g-20261129-2033-2d95",
-  "branch": "walter/g-20261129-2033-2d95",
+  "workdir": "<demo-repo>/.walter/worktrees/g-20261129-2215-d5ae",
+  "branch": "walter/g-20261129-2215-d5ae",
   "limits": {
     "pollIntervalMs": 300,
     "stallPolls": 6,
@@ -198,9 +199,9 @@ $ echo $?
 
 ```
 $ git -C <demo-repo> log --oneline --all --graph
-* 464ce3f feat: todo cli (work 1)
-* e5188c4 feat: todo store with tests
-* 9370665 init
+* 5b0fce4 feat: todo cli (work 1)
+* c469d8b feat: todo store with tests
+* c0e26b0 init
 ```
 
 수행원이 만든 것을 worktree에서 직접 실행해 봤다:
@@ -220,7 +221,7 @@ $ cd <demo-repo>/.walter/worktrees/<goalId> && node todo.mjs add 우유 && node 
 $ walter retro --feedback "이건 빼줘: 콘솔 로그" --repo <demo-repo>
 [7 retro]    피드백 접수: 이건 빼줘: 콘솔 로그
 [7 retro]    프로파일 1줄 추가 (콘솔 로그를 남기지 않는다.) · 교훈 1개
-[done]       00:00 · <demo-repo>/.walter/goals/g-20261129-2033-2d95/REPORT.md
+[done]       00:00 · <demo-repo>/.walter/goals/g-20261129-2215-d5ae/REPORT.md
 $ echo $?
 0
 ```
@@ -231,7 +232,7 @@ $ echo $?
 $ walter retro --feedback "이건 빼줘: 콘솔 로그" --repo <demo-repo>
 [7 retro]    피드백 접수: 이건 빼줘: 콘솔 로그
 [7 retro]    프로파일 0줄 추가 · 이미 있는 1줄은 건너뜀 · 교훈 1개
-[done]       00:00 · <demo-repo>/.walter/goals/g-20261129-2033-2d95/REPORT.md
+[done]       00:00 · <demo-repo>/.walter/goals/g-20261129-2215-d5ae/REPORT.md
 $ echo $?
 0
 ```
@@ -294,7 +295,7 @@ $ echo $?
 
 ```
 $ WALTER_MOCK_DELAY_MS=1200 walter run "간단한 할 일 앱 CLI를 만들어줘" --worker mock --repo <demo-repo> &
-[init]       goal g-20261129-2033-547e · worktree .walter/worktrees/g-20261129-2033-547e · branch walter/g-20261129-2033-547e
+[init]       goal g-20261129-2215-8c6c · worktree .walter/worktrees/g-20261129-2215-8c6c · branch walter/g-20261129-2215-8c6c
 [1 intent]   완료 기준 2개, 가정 2개, 질문 0개
 [2 strategy] m1 mock / m2 mock
 [4 redteam]  pre WARN (f1: c2는 테스트가 0개여도 통과로 보일 수 있다)
@@ -303,24 +304,24 @@ $ WALTER_MOCK_DELAY_MS=1200 walter run "간단한 할 일 앱 CLI를 만들어�
 [m1]         RUNNING 00:00 · commits 0 · files 0
 [m1]         RUNNING 00:00 · commits 0 · files 1
 [m1]         RUNNING 00:00 · commits 0 · files 2
-(3.5초 뒤) kill -9 64839
+(3.5초 뒤) kill -9 28639
 ```
 
 죽은 뒤의 상태는 파일에 남아 있다:
 
 ```
 $ walter status --repo <demo-repo>
-목표  g-20261129-2033-547e · 할 일을 추가·목록·완료 처리하는 Node CLI(todo.mjs)를 만든다.
+목표  g-20261129-2215-8c6c · 할 일을 추가·목록·완료 처리하는 Node CLI(todo.mjs)를 만든다.
 단계  RUNNING · m1 "저장소 계층과 테스트" (1/2) · 수행원 mock · 시도 1
 진행  완료한 마일스톤 0개 / 2개
 상한  지시 0/3 · 중단 0/2 · 반려 0/3 · 시도 1/4 · 재계획 0/2 · 시간 00:00/04:00
-작업  브랜치 walter/g-20261129-2033-547e · <demo-repo>/.walter/worktrees/g-20261129-2033-547e
+작업  브랜치 walter/g-20261129-2215-8c6c · <demo-repo>/.walter/worktrees/g-20261129-2215-8c6c
 최근 이벤트
-  #20 11:33:26 TICK
-  #21 11:33:27 WORKER_PROGRESS
-  #22 11:33:27 TICK
-  #23 11:33:27 WORKER_PROGRESS
-  #24 11:33:27 TICK
+  #15 13:15:23 WORKER_PROGRESS · 새 커밋 0 · 변경 파일 1 · 새 로그 0줄
+  #17 13:15:23 WORKER_PROGRESS · 새 커밋 0 · 변경 파일 1 · 새 로그 0줄
+  #19 13:15:24 WORKER_PROGRESS · 새 커밋 0 · 변경 파일 1 · 새 로그 0줄
+  #21 13:15:24 WORKER_PROGRESS · 새 커밋 0 · 변경 파일 2 · 새 로그 1줄
+  #23 13:15:24 WORKER_PROGRESS · 새 커밋 0 · 변경 파일 2 · 새 로그 0줄
 열린 질문
   (없음)
 $ echo $?
@@ -331,7 +332,7 @@ $ echo $?
 
 ```
 $ walter resume --repo <demo-repo>
-[resume]     goal g-20261129-2033-547e · RUNNING에서 이어 갑니다
+[resume]     goal g-20261129-2215-8c6c · RUNNING에서 이어 갑니다
 [m1]         재시도 · 수행원 mock · 시도 1 · r0025-m1-retry
 [m1]         RUNNING 00:00 · commits 1 · files 2
 [4 redteam]  post PASS
@@ -341,7 +342,7 @@ $ walter resume --repo <demo-repo>
 [4 redteam]  post PASS
 [6 gate]     PASS · m2.d1 m2.d2 c1 c2 확인
 [7 retro]    프로파일 0줄 추가 · 교훈 1개
-[done]       00:00 · <demo-repo>/.walter/goals/g-20261129-2033-547e/REPORT.md
+[done]       00:00 · <demo-repo>/.walter/goals/g-20261129-2215-8c6c/REPORT.md
 $ echo $?
 0
 ```

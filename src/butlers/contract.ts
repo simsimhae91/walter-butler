@@ -192,15 +192,35 @@ export function renderPlan(plan: DelegationPlan | null, currentIndex = -1): stri
   ].join('\n\n');
 }
 
-/** 지금까지의 주인 답변. 주인의 답이 다음 판단에 닿는 유일한 통로라서 모든 집사 호출에 넣는다(§9.4). */
+/**
+ * 주인이 이 목표에서 한 말: 질문 카드에 고른 답과 메모, 실행 중에 넣은 지시(walter steer).
+ * 주인의 말이 다음 판단에 닿는 유일한 통로라서 모든 집사 호출에 넣는다(§9.4).
+ */
 export function renderAnswers(state: GoalState): string {
-  if (state.ownerAnswers.length === 0) return '(아직 없음)';
-  return state.ownerAnswers.map((answer) => {
+  const answers = state.ownerAnswers.map((answer) => {
     const question = state.questionLog.find((q) => q.id === answer.questionId);
     const option = question?.options.find((o) => o.id === answer.choiceId);
     const choice = option ? `${option.id}) ${option.label} — ${option.consequence}` : answer.choiceId ?? '(선택 없음)';
     return `- 질문 "${question?.question ?? answer.questionId}" → 답: ${choice}${answer.note ? ` / 메모: ${answer.note}` : ''}`;
-  }).join('\n');
+  });
+  const steers = (state.ownerSteers ?? []).map((steer) => `- 실행 중 지시(${steer.milestoneId}): ${steer.text}`);
+  return answers.length + steers.length > 0 ? [...answers, ...steers].join('\n') : '(아직 없음)';
+}
+
+/**
+ * 수행원 지시서에 싣는 주인의 말. 고른 선택지는 상태 머신과 집사가 이미 실행했으므로 싣지 않고,
+ * 아무도 대신 실행해 주지 않는 것만 싣는다: 답에 붙인 메모와, 앞선 마일스톤에서 넣은 지시.
+ */
+export function ownerWordsForWorker(state: GoalState): string[] {
+  const notes = state.ownerAnswers.filter((answer) => answer.note).map((answer) => {
+    const question = state.questionLog.find((q) => q.id === answer.questionId);
+    const option = question?.options.find((o) => o.id === answer.choiceId);
+    return `"${question?.question ?? answer.questionId}" → ${option ? `${option.id}) ${option.label}` : '선택 없음'} / 메모: ${answer.note}`;
+  });
+  // 이번 마일스톤에서 받은 지시는 "이미 받은 지시"에 있다
+  const steers = (state.ownerSteers ?? []).filter((steer) => !state.steerMessages.includes(steer.text))
+    .map((steer) => `실행 중 지시(${steer.milestoneId}): ${steer.text}`);
+  return [...notes, ...steers];
 }
 
 /**

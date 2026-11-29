@@ -1,5 +1,7 @@
 import type { ProfileAddition, ProfileSection, RetroReport } from '../types.js';
-import { type ButlerDef, SchemaError, bullets, list, obj, oneOf, renderBrief, section, str, strList, systemPrompt } from './contract.js';
+import {
+  type ButlerDef, SchemaError, bullets, list, obj, oneOf, renderAnswers, renderBrief, section, str, strList, systemPrompt,
+} from './contract.js';
 
 const SECTIONS: readonly ProfileSection[] = ['taste', 'forbidden', 'howOwnerWorks', 'lessons'];
 
@@ -37,7 +39,7 @@ export const retro: ButlerDef<RetroReport> = {
       section('이번 목표의 이벤트 요약 (관제 결정·중단·반려·재계획)', bullets(ctx.digest)),
       section('마지막 게이트 보고', state.gate ? `${state.gate.verdict}\n${bullets(state.gate.missing)}` : '(없음)'),
       section('레드팀 보고', bullets([...(state.preRedteam?.findings ?? []), ...(state.postRedteam?.findings ?? [])].map((f) => `[${f.severity}] ${f.claim}`))),
-      section('주인 답변 이력 (메모 포함)', bullets(state.ownerAnswers.map((a) => `${a.questionId} → ${a.choiceId ?? '선택 없음'}${a.note ? ` / ${a.note}` : ''}`))),
+      section('주인 답변 이력', renderAnswers(state)),
       section('현재 주인 프로파일 전문 (이미 있는 줄은 다시 쓰지 않는다)', ctx.profile),
     ].join('\n\n');
   },
