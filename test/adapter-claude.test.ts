@@ -266,16 +266,17 @@ test('stream-json 파서: 생성 중·도구 실행 중 신호는 짧은 표식 
 });
 
 test('claude 어댑터: 쏟아지는 생성 중 조각은 표식 몇 줄로 줄이고, 최종 보고는 그대로다', async () => {
-  const s = setup({ FAKE_STREAM: '400' }, ['--include-partial-messages']);
+  // 조각 100줄(약 17KB): 가짜 CLI가 곧바로 종료해도 파이프 버퍼 안이라 출력이 잘리지 않는다
+  const s = setup({ FAKE_STREAM: '100' }, ['--include-partial-messages']);
   try {
     const handle = await s.adapter.start(orderFor(s.repo, s.runDir));
     const result = await handle.waitDone();
     const writing = handle.events(0).filter((e) => e.kind === 'text' && e.text === '[writing]').length;
     assert.ok(writing >= 1, '쓰는 중이라는 신호는 남는다(진전으로 센다)');
-    assert.ok(writing < 100, `조각 400줄이 표식 ${writing}줄로 줄었다`);
+    assert.ok(writing < 50, `조각 100줄이 표식 ${writing}줄로 줄었다`);
     assert.equal(result.finalMessage, '완료: 파일 2개를 만들었습니다');
     // 원문은 그대로 남는다
-    assert.equal(fs.readFileSync(path.join(s.runDir, 'stdout.jsonl'), 'utf8').split('\n').filter((l) => l.includes('"stream_event"')).length, 402);
+    assert.equal(fs.readFileSync(path.join(s.runDir, 'stdout.jsonl'), 'utf8').split('\n').filter((l) => l.includes('"stream_event"')).length, 102);
   } finally {
     rm(s.root);
   }

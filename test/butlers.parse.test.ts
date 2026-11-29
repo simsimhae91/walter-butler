@@ -82,7 +82,7 @@ test('mock 집사 큐가 비면 예외(마지막 값을 반복하지 않는다)'
 test('시스템 프롬프트에 §13의 필수 문장이 들어 있다', () => {
   const required: Record<string, string[]> = {
     intent: ['요청에 있는 것만 브리프에 쓴다. 없는 기능은 질문으로 올린다.', '완료 기준은 명령이나 관찰로 확인 가능해야 한다.', '가정은 assumptions에 전부 적는다.', '질문은 최대 3개, 틀린 추측이 마일스톤 하나를 버리게 하거나 주인의 취향·돈·외부 노출에 닿을 때만.', '프로파일에 답이 있는 것은 묻지 않는다.'],
-    strategy: ['수행원 선택 이유를 한 줄로 쓴다', '마일스톤은 2~5개, 각각 30분~2시간 분량.', '지시서는 그대로 실행 가능하게: 파일, 검증 명령, 멈출 조건.', 'nonGoals를 지시서에 옮겨 적는다.', '설치되지 않은 수행원은 고르지 않는다.'],
+    strategy: ['수행원 선택 이유를 한 줄로 쓴다', '마일스톤은 1~5개, 각각 30분~2시간 분량.', '한 번에 끝낼 수 있는 일은 쪼개지 않고 1개로 둔다', '지시서는 그대로 실행 가능하게: 파일, 검증 명령, 멈출 조건.', 'nonGoals를 지시서에 옮겨 적는다.', '설치되지 않은 수행원은 고르지 않는다.'],
     monitor: ['한 번에 하나만 고른다.', '위험을 봤으면 ESCALATE.', '같은 오류 3회면 다른 방법을 지정한다', '진전이 stallPolls 동안 없으면 ABORT.', 'steerMessage는 수행원에게 그대로 전달되는 명령문.', '이미 한 지시를 반복하지 않는다.'],
     redteam: ['근거 없는 지적은 쓰지 않는다.', 'BLOCK은 되돌릴 수 없는 손실이거나 완료 조건을 만족할 수 없을 때만.', '주장과 증거를 대조한다.', '스타일 취향은 프로파일의 금지 규칙 위반일 때만'],
     arbiter: ['walter는 수행원의 권한·설정·환경을 스스로 바꾸지 않는다', '완료 조건 위반이 최우선.', '증거 있는 쪽이 이긴다.', '주인의 가치 판단이 걸린 것만 ASK_OWNER.', '기술적으로 결론 낼 수 있는 것을 묻지 않는다.', '같은 충돌 두 번이면 ASK_OWNER.', '상한을 늘려서 해결하지 않는다.'],
@@ -98,12 +98,14 @@ test('시스템 프롬프트에 §13의 필수 문장이 들어 있다', () => {
   }
 });
 
-test('전략 계약: 설치 안 된 수행원, 마일스톤 1개·6개, 겹치는 id를 거부한다', () => {
+test('전략 계약: 설치 안 된 수행원, 마일스톤 0개·6개, 겹치는 id를 거부하고, 1개짜리 계획은 받는다', () => {
   const ctx = ctxFor(intake(), 'plan');
   const plan = fx<{ milestones: Array<Record<string, unknown>> }>('plan');
   const [m1, m2] = plan.milestones as [Record<string, unknown>, Record<string, unknown>];
   assert.throws(() => strategy.validate({ ...plan, milestones: [{ ...m1, worker: 'codex' }, m2] }, ctx), /설치되지 않았거나/);
-  assert.throws(() => strategy.validate({ ...plan, milestones: [m1] }, ctx), SchemaError);
+  // 한 번에 끝낼 수 있는 일은 마일스톤 1개로 둘 수 있다(억지로 둘로 쪼개면 수행원과 검수가 한 번씩 더 돈다)
+  assert.equal(strategy.validate({ ...plan, milestones: [m1] }, ctx).milestones.length, 1);
+  assert.throws(() => strategy.validate({ ...plan, milestones: [] }, ctx), SchemaError);
   assert.throws(() => strategy.validate({ ...plan, milestones: [1, 2, 3, 4, 5, 6].map((n) => ({ ...m1, id: `m${n}` })) }, ctx), SchemaError);
   assert.throws(() => strategy.validate({ ...plan, milestones: [m1, { ...m2, id: 'm1' }] }, ctx), /겹침/);
   assert.throws(() => strategy.validate({ ...plan, milestones: [{ ...m1, doneWhen: ['하나뿐'] }, m2] }, ctx), SchemaError);

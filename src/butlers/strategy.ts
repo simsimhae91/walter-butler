@@ -7,7 +7,7 @@ import {
 const WORKERS: readonly WorkerId[] = ['sz', 'claude', 'codex', 'mock'];
 
 const SCHEMA = `{
-  "milestones": [{                                   // 2~5개
+  "milestones": [{                                   // 1~5개. 한 번에 끝낼 수 있는 일이면 1개
     "id": "m1",
     "title": "짧은 제목",
     "worker": "sz" | "claude" | "codex" | "mock",    // 설치된 것만
@@ -27,13 +27,14 @@ export const strategy: ButlerDef<DelegationPlan> = {
   systemPrompt: systemPrompt(2, '전략·위임 지휘관', '브리프를 누구에게, 어떤 마일스톤으로, 어떤 지시서로 맡길지 정한다.', [
     '수행원 선택 이유를 한 줄로 쓴다(notes).',
     '선택 기준: 화면·유저 플로우·디자인 검증이 중심이면 sz. 스크립트·백엔드·리팩터·테스트·단발 작업은 claude. 두 번째 모델의 눈이 필요하거나 Claude 쪽이 막혔을 때 codex. 조사·문서 정리는 claude.',
-    '마일스톤은 2~5개, 각각 30분~2시간 분량. 한 번에 끝낼 수 있는 크기로 쪼갠다.',
+    '마일스톤은 1~5개, 각각 30분~2시간 분량. 한 번에 끝낼 수 있는 크기로 쪼갠다.',
+    '한 번에 끝낼 수 있는 일은 쪼개지 않고 1개로 둔다. 마일스톤 하나마다 수행원을 새로 띄우고 검수(레드팀·문지기)를 한 번씩 더 돌리므로, 작은 일을 억지로 나누면 주인의 시간과 비용만 든다. 중간에 확인할 가치가 있는 경계가 있을 때만 나눈다.',
     '지시서는 그대로 실행 가능하게: 파일, 검증 명령, 멈출 조건.',
     'doneWhen은 명령 또는 관찰로 확인 가능한 문장 2~4개.',
     'nonGoals를 지시서에 옮겨 적는다. 각 지시서 끝에 "다음은 하지 말 것"으로 둔다.',
     '설치되지 않은 수행원은 고르지 않는다. rejectedWorkers에는 "쓸 수 있는 수행원" 목록에 있는 것 중 고르지 않은 것만 이유와 함께 적고, 목록에 없는 수행원은 언급하지 않는다.',
     '지시서의 작업 폴더·커밋 규칙은 "작업 방식"에 적힌 그대로 따른다. 수행원에게 커밋을 금지하지 않는다(push·병합·배포는 금지).',
-    '첫 마일스톤은 되돌리기 쉬운 것(스캐폴드·타입·실패하는 테스트)부터.',
+    '마일스톤이 둘 이상이면 첫 마일스톤은 되돌리기 쉬운 것(스캐폴드·타입·실패하는 테스트)부터.',
     '같은 일을 두 수행원에 중복 배정하지 않는다. "조사만 하는" 마일스톤을 만들지 않는다(산출 파일 필수). 마일스톤은 6개 이상 만들지 않는다.',
     '재계획일 때는 레드팀 지적·중재 판정·주인 답변을 반영하고, 이미 통과한 마일스톤은 다시 넣지 않는다.',
   ], 'DelegationPlan', SCHEMA),
@@ -78,7 +79,7 @@ export const strategy: ButlerDef<DelegationPlan> = {
         maxMinutes: num(m.maxMinutes, `${p}.maxMinutes`, 1, maxMinutes),
         parallelGroup: strOrNull(m.parallelGroup, `${p}.parallelGroup`),
       };
-    }, 2, 5);
+    }, 1, 5);
     const ids = milestones.map((m) => m.id);
     if (new Set(ids).size !== ids.length) throw new SchemaError('$.milestones', `id가 겹침(${ids.join(', ')})`);
     return {

@@ -5,8 +5,8 @@ import test from 'node:test';
 import type { MockStep } from '../src/adapters/mock.js';
 import { main } from '../src/cli.js';
 import { UsageError } from '../src/orchestrator.js';
-import type { WorkerOrder } from '../src/types.js';
-import { START, fx, gitRepo, harness, rm, sh, tmpDir } from './helpers/tmp.js';
+import type { GateReport, WorkerOrder } from '../src/types.js';
+import { START, fixturesRoot, fx, gitRepo, harness, rm, sh, tmpDir } from './helpers/tmp.js';
 
 const HAPPY = () => ({
   intent: [fx('brief')],
@@ -105,6 +105,31 @@ test('모든 집사 호출에 주인 프로파일과 브리프가 인라인된�
     assert.ok(!toolRecord.includes('m2 시작') && !toolRecord.includes('검증:'), '수행원이 쓴 글은 들어가지 않는다');
     // 수행원에게도 알린다: 보고에 적는 것이 아니라 실행한 기록이 증거다
     assert.match(h.adapter.starts[0]?.prompt ?? '', /문지기는 네가 쓴 글이 아니라 실제로 실행된 명령과 그 출력을 근거로 판정한다/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('작은 일은 마일스톤 1개로 끝난다: 수행원 1회, 집사 6회, 문지기는 마일스톤 조건과 브리프 기준을 한 번에 본다', async () => {
+  const plan = fx<{ milestones: Array<Record<string, unknown>> }>('plan');
+  const single = { ...plan, milestones: [{ ...plan.milestones[1], id: 'm1', title: '할 일 CLI와 사용법' }] };
+  const pass = fx<GateReport>('gate-pass-m2');
+  const gatePass = { ...pass, milestoneId: 'm1', checked: pass.checked.map((c) => ({ ...c, criterionId: c.criterionId.replace('m2.', 'm1.') })) };
+  const script = JSON.parse(fs.readFileSync(path.join(fixturesRoot(), 'scripts', 'm2.json'), 'utf8')) as MockStep[];
+  const h = harness({
+    intent: [fx('brief')], strategy: [single], redteam: [fx('redteam-pre-pass'), fx('redteam-post-pass')], gate: [gatePass], retro: [fx('retro')],
+  }, { script });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0);
+    assert.equal(state.phase, 'DONE');
+    assert.equal(state.completed.length, 1);
+    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'work']]);
+    assert.equal(h.runner.calls.length, 6, '의도 → 전략 → 착수 전 레드팀 → (수행원) → 마감 레드팀 → 문지기 → 회고');
+    // 처음이자 마지막 마일스톤이다: 마일스톤 조건과 브리프의 완료 기준을 함께 확인한다
+    const gateCall = h.runner.callsFor('gate')[0]?.userMessage ?? '';
+    for (const id of ['m1.d1', 'm1.d2', 'c1', 'c2']) assert.ok(gateCall.includes(`- ${id}: `), `문지기 기준에 ${id}가 있다`);
+    assert.match(fs.readFileSync(state.reportPath, 'utf8'), /m1 할 일 CLI와 사용법 \(mock, 시도 1\) — 게이트 통과/);
   } finally {
     h.cleanup();
   }
