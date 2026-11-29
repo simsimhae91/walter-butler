@@ -13,6 +13,7 @@ import type {
   ButlerBackend, EventLine, GoalState, Limits, OwnerQuestion, WalterConfig, WorkerAdapter, WorkerId,
 } from './types.js';
 import { excludeWalterDir, prepareWorkspace, repoSnapshot } from './util/diff.js';
+import { readText } from './util/fsx.js';
 import { newGoalId } from './util/ids.js';
 import { isAlive, terminate, captureSync } from './util/proc.js';
 import { RealClock, type Clock } from './util/time.js';
@@ -85,8 +86,12 @@ export class Orchestrator {
   private runnerFor(backend: ButlerBackend, goalId: string, config: WalterConfig, workdir: string): ButlerRunner {
     if (this.opts.runner) return this.opts.runner;
     if (backend === 'mock') {
-      const scenario = this.env.WALTER_MOCK_SCENARIO ?? 'demo';
-      return new MockButlerRunner(loadMockScenario(scenario, fixturesDir()), this.store.goalFile(goalId, 'mock-cursor.json'));
+      // 시나리오는 목표에 남긴다: approve·resume·retro를 환경변수 없이 쳐도 같은 스크립트를 이어서 읽는다
+      const saved = readText(this.store.goalFile(goalId, 'mock-scenario'))?.trim();
+      const scenario = this.env.WALTER_MOCK_SCENARIO || saved || 'demo';
+      const queues = loadMockScenario(scenario, fixturesDir());
+      if (scenario !== saved) this.store.writeGoalFile(goalId, 'mock-scenario', `${scenario}\n`);
+      return new MockButlerRunner(queues, this.store.goalFile(goalId, 'mock-cursor.json'));
     }
     return new CliButlerRunner({
       backend,

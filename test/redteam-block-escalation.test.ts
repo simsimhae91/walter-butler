@@ -138,7 +138,9 @@ test('CLI: run → 코드 3, approve --choose 1 --resume → 코드 0 (mock 시�
     assert.equal(await main(['approve', questionId, '--choose', '7'], io), 2);
     assert.equal(await main(['approve'], io), 2);
     out.length = 0;
-    assert.equal(await main(['approve', questionId, '--choose', '1', '--note', '성능 측정은 빼고', '--resume'], io), 0, out.join('\n'));
+    // 다음 명령은 환경변수 없이 친다: 목표가 자기 시나리오를 기억하고 있어야 한다
+    const later = { ...io, env: { PATH: process.env.PATH ?? '' } };
+    assert.equal(await main(['approve', questionId, '--choose', '1', '--note', '성능 측정은 빼고', '--resume'], later), 0, out.join('\n'));
     assert.ok(out.some((line) => line.startsWith('[5 arbiter]') && line.includes('PROCEED_WITH_CHANGES')));
     assert.ok(out.some((line) => line.startsWith('[done]')));
     assert.equal(await main(['resume'], io), 0, '끝난 목표를 resume하면 코드 0');
