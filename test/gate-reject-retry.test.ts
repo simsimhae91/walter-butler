@@ -111,6 +111,70 @@ test('코드 강제 검증: 문지기가 수행원이 쓴 글을 인용해 PASS�
   }
 });
 
+/** m1은 평범하게 끝나고, m2는 첫 실행에서 검증 명령을 다 돌린 뒤 재작업에서 rework 단계만 밟는 스크립트. */
+const reworkScript = (rework: MockStep[]) => (order: WorkerOrder): MockStep[] => {
+  if (order.milestoneId === 'm1') {
+    return [
+      { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } }, { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
+      { commit: 'feat: store' }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
+    ];
+  }
+  return order.reason === 'work'
+    ? [
+      { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } }, { commit: 'feat: cli' },
+      { run: { command: 'node todo.mjs add 우유 && node todo.mjs list', output: '추가: 1. 우유\n1. [ ] 우유' } },
+      { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { emit: '검증 명령 두 개를 실행했습니다.' }, { exit: 0 },
+    ]
+    : rework;
+};
+/** 첫 검수: c1만 빠졌다(나머지는 출력으로 확인). 두 번째 검수: 첫 실행의 출력을 그대로 인용해 통과시킨다(파일 이름 없이 출력만). */
+const firstGate = (): GateReport => {
+  const reject = fx<GateReport>('gate-reject-m2');
+  return { ...reject, checked: reject.checked.map((c) => (c.criterionId === 'c2' ? { ...c, evidence: '도구 출력 `tests 2, pass 2, fail 0`' } : c)), missing: ['c1: 원래 저장소의 상태를 보여 주는 출력이 없다'], reworkOrder: '- `git status`를 실행해 출력을 남긴다. 파일은 고치지 않는다.' };
+};
+const secondGate = (): GateReport => {
+  const pass = fx<GateReport>('gate-pass-m2');
+  const evidence: Record<string, string> = { c1: '도구 출력 `1. [ ] 우유`, `nothing to commit, working tree clean`', c2: '도구 출력 `tests 2, pass 2, fail 0`' };
+  return { ...pass, checked: pass.checked.map((c) => ({ ...c, evidence: evidence[c.criterionId] ?? c.evidence })) };
+};
+
+test('재작업이 코드를 바꾸지 않았으면, 앞선 실행에서 확인된 기준은 그때의 출력으로 인정된다(같은 것을 다시 증명시키지 않는다)', async () => {
+  // 재작업: 문지기가 시킨 확인 하나만 한다. 코드는 건드리지 않고 다른 검증도 다시 돌리지 않는다
+  const script = reworkScript([{ run: { command: 'git status', output: 'nothing to commit, working tree clean' } }, { emit: '상태를 확인했습니다.' }, { exit: 0 }]);
+  const h = harness(queues([fx('gate-pass-m1'), firstGate(), secondGate()]), { script });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0, '두 번째 검수가 엔진에 반려되지 않는다');
+    assert.equal(state.gateRejects, 1);
+    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'work'], ['m2', 'work'], ['m2', 'rework']]);
+    // 문지기는 무엇이 이미 확인됐고, 이번 실행에서 코드가 바뀌었는지를 안다
+    const second = h.runner.callsFor('gate')[2]?.userMessage ?? '';
+    assert.match(second, /## 이전 검수에서 충족으로 확인한 기준\n[^#]*- c2: 도구 출력 `tests 2, pass 2, fail 0`/);
+    assert.match(second, /이번 실행에서 코드는 바뀌지 않았다\(새 커밋 0개, 바뀐 파일 0개\)/);
+    assert.ok(!/- c1: /.test(second.slice(second.indexOf('## 이전 검수에서 충족으로 확인한 기준'), second.indexOf('## 주인 답변 이력'))), '빠졌던 기준은 확인된 것으로 넘기지 않는다');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('재작업이 코드를 바꿨으면, 앞선 실행의 출력은 낡은 것이다: 그 출력만 인용한 통과는 엔진이 반려한다', async () => {
+  // 재작업: 코드를 고치고 커밋했지만 검증을 다시 돌리지 않았다
+  const script = reworkScript([{ write: { path: 'todo.mjs', content: '// cli v2\n' } }, { commit: 'fix: cli' }, { emit: '고쳤습니다.' }, { exit: 0 }]);
+  const stale = secondGate();
+  const h = harness(queues([fx('gate-pass-m1'), firstGate(), { ...stale, checked: stale.checked.map((c) => (c.criterionId === 'c1' ? { ...c, evidence: '도구 출력 `1. [ ] 우유`' } : c)) }]), { script });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', { ...START, limits: { pollIntervalMs: 1000, maxGateRejects: 1 } });
+    assert.equal(code, 3, '낡은 출력으로는 통과하지 못해 반려 상한에 걸린다');
+    assert.deepEqual(state.gate?.enforced, ['c1: 인용한 문구가 도구 출력에 없음', 'c2: 인용한 문구가 도구 출력에 없음']);
+    const second = h.runner.callsFor('gate')[2]?.userMessage ?? '';
+    assert.match(second, /이번 실행에서 코드가 바뀌었다\(새 커밋 1개, 바뀐 파일 1개\)/);
+    // 수행원에게도 미리 알린다
+    assert.match(h.adapter.starts[2]?.prompt ?? '', /코드를 고쳤으면 끝내기 전에 완료 조건의 검증 명령을 전부 다시 실행한다/);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('반려 상한을 넘으면 주인에게 묻고(코드 3), "받아들인다"를 고르면 주인 수용으로 닫는다', async () => {
   const h = harness(queues([fx('gate-pass-m1'), fx('gate-reject-m2'), fx('gate-reject-m2')]));
   try {

@@ -25,7 +25,7 @@ const FACTS: EvidenceFacts = {
   finalMessage: '무엇을 했나: CLI를 만들었습니다. 모든 검증을 마쳤고 문제 없습니다.',
   logText: 'm2 시작\n[tool] bash: node todo.mjs add 우유 && node todo.mjs list\n[result] 추가: 1. 우유\n1. [ ] 우유\n[tool] bash: node --test\n[result] tests 2, pass 2, fail 0\n무엇을 했나: CLI를 만들었습니다. 모든 검증을 마쳤고 문제 없습니다.\n',
   toolOutput: '[result] 추가: 1. 우유\n1. [ ] 우유\n[result] tests 2, pass 2, fail 0\n',
-  logTail: '', checks: '', diffStat: '',
+  logTail: '', checks: '', diffStat: '', runChange: { commits: 1, files: 3 }, carriedRuns: 0,
 };
 
 test('정상 JSON은 7개 역할 모두 계약을 통과한다', () => {

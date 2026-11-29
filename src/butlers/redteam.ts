@@ -30,7 +30,7 @@ export function renderFacts(ctx: ButlerContext): string {
     `변경 파일 (${facts.filesTouched.length}개):\n${bullets(facts.filesTouched)}`,
     `수행원 완료 보고 (수행원이 쓴 글이다. 주장이지 증거가 아니다):\n${facts.finalMessage || '(없음)'}`,
     `diff 요약:\n${facts.diffStat || '(없음)'}`,
-    `검증·테스트로 보이는 도구 출력 (walter가 기록한 실제 출력에서만 뽑았다):\n${facts.checks || '(없음)'}`,
+    `검증·테스트로 보이는 도구 출력 (walter가 기록한 실제 출력에서만 뽑았다${facts.carriedRuns > 0 ? `. 이 마일스톤의 앞선 실행 ${facts.carriedRuns}개의 출력 포함: 그 뒤로 코드가 바뀌지 않았다` : ''}):\n${facts.checks || '(없음)'}`,
     `실행 로그 꼬리 (\`[tool]\`은 수행원이 실행한 명령, \`[result]\`·\`[error]\`는 그 출력, 표시 없는 줄은 수행원이 쓴 글):\n${facts.logTail || '(없음)'}`,
   ].join('\n\n');
 }

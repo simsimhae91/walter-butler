@@ -132,12 +132,20 @@ export const gate: ButlerDef<GateReport> = {
     'ownerSummary는 12줄 이내, 감탄 금지. 무엇이 되었나 / 어떻게 확인했나(증거 1~3개) / 남은 것 / 주인이 정할 것 순서로 쓴다.',
     '주인에게 로그 원문을 붙이지 않는다. 미사여구를 쓰지 않는다.',
     '이전에 반려한 사유가 고쳐졌는지부터 본다.',
+    '이전 검수에서 충족으로 확인한 기준은, 이번 실행에서 코드가 바뀌지 않았으면 다시 증명하게 하지 않는다: 그때의 증거를 evidence에 그대로 다시 적고 met:true로 둔다. 코드가 바뀌었으면 이번 실행의 출력으로 다시 확인한다.',
   ], 'GateReport', SCHEMA),
 
   buildUserMessage(ctx) {
     const { state } = ctx;
     const milestone = state.plan?.milestones[state.milestoneIndex];
     const criteria = gateCriteria(state);
+    // 같은 마일스톤의 직전 검수(반려)에서 이미 출력으로 확인된 기준. 엔진이 증거를 문제 삼았던 기준은 넘기지 않는다
+    const prior = state.gate?.verdict === 'REJECT' && state.gate.milestoneId === milestone?.id ? state.gate : null;
+    const confirmed = prior ? prior.checked.filter((c) => c.met && !(prior.enforced ?? []).some((reason) => reason.startsWith(`${c.criterionId}:`))) : [];
+    const change = ctx.facts?.runChange;
+    const sinceThen = !change ? '' : change.commits + change.files === 0
+      ? `이번 실행에서 코드는 바뀌지 않았다(새 커밋 0개, 바뀐 파일 0개): 위 기준의 증거는 그대로 유효하다. 다시 증명하게 하지 말고 그 증거를 evidence에 다시 적는다.`
+      : `이번 실행에서 코드가 바뀌었다(새 커밋 ${change.commits}개, 바뀐 파일 ${change.files}개): 위 기준도 이번 실행의 출력으로 다시 확인한다.`;
     return [
       section('검수 대상', milestone ? `${milestone.id} ${milestone.title} (수행원 ${milestone.worker}, 시도 ${state.attempt})` : '(없음)'),
       section('확인할 기준 (전부 checked에 넣을 것)', bullets(criteria.map((c) => `${c.id}: ${c.statement} — 확인: ${c.howToCheck}`))),
@@ -151,6 +159,7 @@ export const gate: ButlerDef<GateReport> = {
       section('이전 반려 사유', state.gate?.verdict === 'REJECT' && state.gate.milestoneId === milestone?.id
         ? `${bullets(state.gate.missing)}\n재작업 지시:\n${state.gate.reworkOrder ?? ''}`
         : '(없음)'),
+      ...(prior ? [section('이전 검수에서 충족으로 확인한 기준', `${bullets(confirmed.map((c) => `${c.criterionId}: ${c.evidence}`))}\n${sinceThen}`)] : []),
       section('주인 답변 이력', renderAnswers(state)),
     ].join('\n\n');
   },

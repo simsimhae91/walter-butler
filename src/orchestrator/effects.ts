@@ -15,7 +15,7 @@ import type {
 import {
   branchCommitCount, commitsSince, diffStat, filesChangedSince, headCommit, isRepoRoot, listRepoFiles, repoSnapshot,
 } from '../util/diff.js';
-import { atomicWrite, ensureDir, readText } from '../util/fsx.js';
+import { atomicWrite, ensureDir, readJson, readText } from '../util/fsx.js';
 import { inlineFile, isEnvFile, latestErrorRepeat, maskSecrets, tailClip } from '../util/inline.js';
 import type { Clock } from '../util/time.js';
 import { hhmm } from '../util/time.js';
@@ -87,6 +87,7 @@ export function composeOrder(state: GoalState, milestone: Milestone, reason: Wor
       `- ${milestone.maxMinutes}분 안에 끝내지 못하면 멈추고, 어디까지 했고 무엇이 막혔는지 보고한다.`,
       '- 완료 조건의 검증 명령은 직접 실행한다. 문지기는 네가 쓴 글이 아니라 실제로 실행된 명령과 그 출력을 근거로 판정한다(실행하지 않고 보고에만 적은 결과는 인정되지 않는다).',
       '- 문지기는 파일을 열어 볼 수 없다. 파일의 내용으로 확인할 완료 조건은 그 부분을 `cat`·`grep`으로 출력해 로그에 남긴다.',
+      ...(reason === 'work' ? [] : ['- 코드를 고쳤으면 끝내기 전에 완료 조건의 검증 명령을 전부 다시 실행한다(문지기는 고친 뒤의 출력만 인정한다). 고치지 않았으면 이미 확인된 것을 다시 돌릴 필요는 없다.']),
       '- 끝나면 최종 보고에 "무엇을 했나 / 실행한 검증 명령 / 남은 것"을 적는다.',
     ].join('\n'),
     [
@@ -410,6 +411,30 @@ export class Effects {
     return read(runId);
   }
 
+  /**
+   * 문지기 검증기가 인용을 대조할 도구 출력. 이번 실행의 것에 더해, 이 마일스톤의 앞선 실행 중
+   * "그 뒤로 코드가 바뀌지 않은" 실행의 출력을 함께 싣는다(마지막으로 코드를 바꾼 실행까지 거슬러 올라간다).
+   * 반려된 한 가지만 확인하고 끝난 재작업 때문에, 이미 출력으로 확인된 다른 기준을 다시 증명시키지 않기 위해서다.
+   * 코드가 바뀐 뒤라면 그 앞의 출력은 낡았으므로 싣지 않는다. git으로 변화를 잴 수 없는 폴더에서는 이번 실행 것만 쓴다.
+   */
+  private outputsStillValid(goalId: string, runId: string, milestoneId: string, result: WorkerResult, isGit: boolean): { text: string; carried: number } {
+    const runs = path.join(this.deps.store.goalDir(goalId), 'runs');
+    const output = (name: string): string => readText(path.join(runs, name, 'tool-output.log')) ?? '';
+    const changed = (r: Pick<WorkerResult, 'commits' | 'filesTouched'> | null): boolean => !r || r.commits.length > 0 || r.filesTouched.length > 0;
+    const parts = [output(runId)];
+    if (isGit && !changed(result)) {
+      const seqOf = (name: string): number => Number.parseInt(name.slice(1), 10);
+      const names = fs.existsSync(runs) ? fs.readdirSync(runs).sort((a, b) => seqOf(a) - seqOf(b)) : [];
+      for (let i = names.indexOf(runId) - 1; i >= 0; i--) {
+        const name = names[i] as string;
+        if (name.replace(/^r\d+-/, '').replace(/-(work|rework|fix|retry)$/, '') !== milestoneId) break;
+        parts.unshift(output(name));
+        if (changed(readJson<WorkerResult>(path.join(runs, name, 'result.json')))) break;   // 이 실행이 코드를 바꿨다: 그 앞의 출력은 낡았다
+      }
+    }
+    return { text: parts.filter((part) => part.trim() !== '').join('\n'), carried: parts.length - 1 };
+  }
+
   /** 방금 끝난 실행의 사실. 파일에서 읽으므로 엔진을 다시 띄운 뒤에도 같다. */
   facts(state: GoalState, runId: string, result: WorkerResult): EvidenceFacts {
     const runDir = this.deps.store.runDir(state.goalId, runId);
@@ -418,8 +443,8 @@ export class Effects {
     const isGit = isRepoRoot(state.workdir);
     const base = isGit ? this.milestoneBase(state.goalId, runId, state.lastRun?.milestoneId ?? '') : null;
     // 수행원이 쓴 글("테스트가 통과했습니다")이 검증 결과처럼 보이지 않게, 도구가 낸 출력에서만 뽑는다
-    const outputs = readText(path.join(runDir, 'tool-output.log')) ?? '';
-    const toolOutput = outputs.length > 512 * 1024 ? outputs.slice(-512 * 1024) : outputs;
+    const valid = this.outputsStillValid(state.goalId, runId, state.lastRun?.milestoneId ?? '', result, isGit);
+    const toolOutput = valid.text.length > 512 * 1024 ? valid.text.slice(-512 * 1024) : valid.text;
     const checks = toolOutput.split('\n').filter((line) => CHECK_LIKE.test(line)).slice(-40).join('\n');
     const commits = isGit ? commitsSince(state.workdir, base) : result.commits;
     const files = isGit ? [...new Set([...filesChangedSince(state.workdir, base), ...result.filesTouched])].sort() : result.filesTouched;
@@ -429,6 +454,8 @@ export class Effects {
       finalMessage: maskSecrets(result.finalMessage),
       logText,
       toolOutput,
+      runChange: { commits: result.commits.length, files: result.filesTouched.length },
+      carriedRuns: valid.carried,
       logTail: tailClip(logText),
       checks: tailClip(checks, 40),
       diffStat: isGit ? tailClip(diffStat(state.workdir, base), 60) : '',
