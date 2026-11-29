@@ -139,6 +139,39 @@ test('claude 어댑터: SIGTERM을 무시하면 유예 뒤 SIGKILL까지 가고 
   }
 });
 
+test('claude 어댑터: steer로 다시 띄운 프로세스도 stop이 끝내고, steer와 stop이 겹치면 다시 띄우지 않는다', async () => {
+  const s = setup({ FAKE_HANG: 'always' });
+  try {
+    // ① steer가 끝난 직후 stop: 새로 뜬 프로세스까지 남지 않는다
+    const handle = await s.adapter.start(orderFor(s.repo, s.runDir)) as CliWorkerHandle;
+    await until(() => handle.sessionId !== null);
+    const firstPid = handle.pid as number;
+    await handle.steer('A 대신 B');
+    const secondPid = handle.pid as number;
+    assert.notEqual(secondPid, firstPid);
+    await until(() => argvLog(s.log).length === 2); // 다시 뜬 프로세스가 실제로 돌기 시작한 뒤
+    await handle.stop('abort');
+    const result = await handle.waitDone();
+    assert.equal(result.aborted, true);
+    assert.deepEqual(handle.signals, ['SIGTERM', 'SIGTERM']);
+    assert.throws(() => process.kill(firstPid, 0));
+    assert.throws(() => process.kill(secondPid, 0));
+    assert.equal(argvLog(s.log).length, 2);
+
+    // ② steer와 stop이 동시에: 중단이 이긴다(다시 띄우지 않는다)
+    const other = await s.adapter.start(orderFor(s.repo, `${s.runDir}-b`)) as CliWorkerHandle;
+    await until(() => other.sessionId !== null);
+    const pid = other.pid as number;
+    await Promise.all([other.steer('늦은 지시'), other.stop('owner')]);
+    assert.equal((await other.waitDone()).aborted, true);
+    assert.equal(other.pid, pid, '새 프로세스가 뜨지 않았다');
+    assert.throws(() => process.kill(pid, 0));
+    assert.equal(argvLog(s.log).length, 3);
+  } finally {
+    rm(s.root);
+  }
+});
+
 test('claude 어댑터: 비정상 종료는 실패로 숨기지 않고 exitCode로 남긴다', async () => {
   const s = setup({ FAKE_EXIT: '3' });
   try {

@@ -2,7 +2,7 @@
 // 테스트용 가짜 claude CLI. 네트워크도 모델도 없다. 환경변수로 동작을 바꾼다.
 //   WALTER_ARGV_LOG     호출마다 argv를 한 줄(JSON)로 덧붙일 파일
 //   FAKE_COMMIT=1       만든 파일을 git 커밋한다
-//   FAKE_HANG=1         첫 실행은 끝내지 않고 신호를 기다린다(--resume 실행은 끝낸다)
+//   FAKE_HANG=1         첫 실행은 끝내지 않고 신호를 기다린다(--resume 실행은 끝낸다). 'always'면 --resume 실행도 기다린다
 //   FAKE_IGNORE_TERM=1  SIGTERM을 무시한다
 //   FAKE_SZ=1           .sz/log 3줄과 .sz/contract.json을 쓴다
 //   FAKE_EXIT=N         종료 코드
@@ -62,7 +62,7 @@ if (env.FAKE_COMMIT) {
 emit({ type: 'user', message: { content: [{ type: 'tool_result', content: 'tests 2, pass 2, fail 0' }] } });
 emit({ type: 'mystery', payload: 42 });
 
-if (env.FAKE_HANG && !resume) await sleep(600000);
+if (env.FAKE_HANG && (!resume || env.FAKE_HANG === 'always')) await sleep(600000);
 if (env.FAKE_IGNORE_TERM) await sleep(600000);
 if (env.FAKE_SLEEP_MS) await sleep(Number(env.FAKE_SLEEP_MS));
 

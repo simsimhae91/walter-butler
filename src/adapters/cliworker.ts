@@ -161,6 +161,8 @@ export class CliWorkerHandle implements WorkerHandle {
       try {
         await this.launch(restart);
         relaunched?.();
+        // 다시 띄우는 사이에 중단 요청이 들어왔다면, 새로 뜬 프로세스를 남기지 않는다
+        if (this.stopping) void this.proc?.kill(this.spec.graceMs);
         return;
       } catch (err) {
         this.push({ kind: 'error', at: this.at(), message: `다시 띄우지 못함: ${(err as Error).message}` });
