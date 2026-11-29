@@ -11,7 +11,7 @@ import type {
   ButlerReport, Effect, GoalState, Milestone, ProfileAddition, WalterEvent, WorkerAdapter, WorkerHandle,
   WorkerId, WorkerOrder, WorkerResult,
 } from '../types.js';
-import { diffStat, headCommit, isRepoRoot, repoSnapshot } from '../util/diff.js';
+import { branchCommitCount, commitsSince, diffStat, filesChangedSince, headCommit, isRepoRoot, repoSnapshot } from '../util/diff.js';
 import { atomicWrite, ensureDir, readText } from '../util/fsx.js';
 import { inlineFile, latestErrorRepeat, maskSecrets, tailClip } from '../util/inline.js';
 import type { Clock } from '../util/time.js';
@@ -142,7 +142,8 @@ export class Effects {
       });
       case 'writeReport': {
         const lines = this.deps.store.readEvents(state.goalId).lines;
-        this.deps.store.writeGoalFile(state.goalId, 'REPORT.md', renderReport(state, lines, effect.scope, this.profileAdded));
+        const commitCount = state.branch ? branchCommitCount(state.repoPath, state.branch) : null;
+        this.deps.store.writeGoalFile(state.goalId, 'REPORT.md', renderReport(state, lines, effect.scope, this.profileAdded, commitCount));
         return [];
       }
       case 'updateProfile': {
@@ -318,21 +319,40 @@ export class Effects {
     };
   }
 
+  /**
+   * 이 마일스톤이 시작될 때의 HEAD. 중단·재시도·재작업으로 실행이 여러 번이어도
+   * 문지기는 "마일스톤 전체"의 커밋과 변경 파일을 봐야 한다.
+   */
+  private milestoneBase(goalId: string, runId: string, milestoneId: string): string | null {
+    const runs = path.join(this.deps.store.goalDir(goalId), 'runs');
+    const seqOf = (name: string): number => Number.parseInt(name.slice(1), 10);
+    const names = fs.existsSync(runs) ? fs.readdirSync(runs).sort((a, b) => seqOf(a) - seqOf(b)) : [];
+    const read = (name: string): string | null => (readText(path.join(runs, name, 'base.txt')) ?? '').trim() || null;
+    for (let i = names.indexOf(runId); i >= 0; i--) {
+      const name = names[i] as string;
+      if (name.endsWith(`-${milestoneId}-work`)) return read(name);
+    }
+    return read(runId);
+  }
+
   /** 방금 끝난 실행의 사실. 파일에서 읽으므로 엔진을 다시 띄운 뒤에도 같다. */
   facts(state: GoalState, runId: string, result: WorkerResult): EvidenceFacts {
     const runDir = this.deps.store.runDir(state.goalId, runId);
     const transcript = readText(path.join(runDir, 'transcript.log')) ?? readText(result.logPath) ?? '';
     const logText = transcript.length > 512 * 1024 ? transcript.slice(-512 * 1024) : transcript;
-    const base = (readText(path.join(runDir, 'base.txt')) ?? '').trim() || null;
+    const isGit = isRepoRoot(state.workdir);
+    const base = isGit ? this.milestoneBase(state.goalId, runId, state.lastRun?.milestoneId ?? '') : null;
     const checks = logText.split('\n').filter((line) => CHECK_LIKE.test(line)).slice(-40).join('\n');
+    const commits = isGit ? commitsSince(state.workdir, base) : result.commits;
+    const files = isGit ? [...new Set([...filesChangedSince(state.workdir, base), ...result.filesTouched])].sort() : result.filesTouched;
     return {
       runId, exitCode: result.exitCode, aborted: result.aborted, durationMs: result.durationMs,
-      commits: result.commits, filesTouched: result.filesTouched,
+      commits, filesTouched: files,
       finalMessage: maskSecrets(result.finalMessage),
       logText,
       logTail: tailClip(logText),
       checks: tailClip(checks, 40),
-      diffStat: isRepoRoot(state.workdir) ? tailClip(diffStat(state.workdir, base), 60) : '',
+      diffStat: isGit ? tailClip(diffStat(state.workdir, base), 60) : '',
     };
   }
 

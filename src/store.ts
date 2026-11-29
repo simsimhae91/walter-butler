@@ -7,6 +7,7 @@ import { DEFAULT_LIMITS } from './types.js';
 import { acquireLock, appendLine, atomicWrite, ensureDir, readJson, readText, writeJson } from './util/fsx.js';
 import { normalizeText } from './util/inline.js';
 import { isRecord, safeParse } from './util/json.js';
+import { reduce } from './orchestrator/reducer.js';
 
 export const PROFILE_SKELETON = `# 주인 프로파일
 
@@ -184,6 +185,52 @@ export class Store {
       .map((name) => ({ name, mtime: fs.statSync(path.join(dir, name, 'events.jsonl')).mtimeMs }))
       .sort((a, b) => b.mtime - a.mtime || (a.name < b.name ? 1 : -1))
       .map((x) => x.name);
+  }
+
+  /**
+   * 점진적 복구(§11.2): 스냅샷 + 그 이후 이벤트만 재생.
+   * 마지막 줄이 잘렸으면 그 줄만 events.recovered.jsonl로 옮기고, RUNNING이었다면 추측으로 잇지 않고 주인에게 묻는다.
+   */
+  recover(goalId: string, at: string): RecoverResult {
+    const file = this.goalFile(goalId, 'events.jsonl');
+    if (!fs.existsSync(file)) throw new CorruptError(`목표 ${goalId}의 이벤트 로그가 없습니다 (${file})`);
+    const notes: string[] = [];
+    const { lines, truncated } = this.readEvents(goalId);
+    if (truncated !== null) {
+      appendLine(this.goalFile(goalId, 'events.recovered.jsonl'), truncated);
+      atomicWrite(file, lines.map((line) => JSON.stringify(line)).join('\n') + (lines.length > 0 ? '\n' : ''));
+      notes.push(`잘린 마지막 줄을 events.recovered.jsonl로 옮겼습니다 (${truncated.length}자)`);
+    }
+    lines.forEach((line, index) => {
+      if (line.seq !== index + 1) throw new CorruptError(`이벤트 seq가 어긋났습니다: ${index + 1}번째 줄이 seq ${line.seq} (${file})`);
+    });
+    const maxSeq = lines.length;
+    let snapshot = this.loadSnapshot(goalId);
+    if (snapshot && snapshot.seq > maxSeq) {
+      if (truncated === null) {
+        throw new CorruptError(`스냅샷이 이벤트 로그보다 앞서 있습니다: goal.json seq ${snapshot.seq} > events.jsonl 최대 seq ${maxSeq} (${this.goalDir(goalId)})`);
+      }
+      snapshot = null; // 잘린 이벤트까지 반영된 스냅샷은 믿지 않고 처음부터 재생한다
+      notes.push('스냅샷이 잘린 이벤트를 포함하고 있어 로그 처음부터 다시 재생했습니다');
+    }
+    let state: GoalState | null = snapshot;
+    for (const line of lines) {
+      if (state && line.seq <= state.seq) continue;
+      state = reduce(state, line.event).state;
+    }
+    if (!state) throw new CorruptError(`목표 ${goalId}를 복원할 이벤트가 없습니다 (${file})`);
+    this.lastSeq.set(goalId, maxSeq);
+    let effects: Effect[] = [];
+    if (truncated !== null && state.phase === 'RUNNING') {
+      const event: WalterEvent = { type: 'LOG_TRUNCATED', at, detail: `events.jsonl 마지막 줄이 잘려 있었음 (${truncated.length}자, events.recovered.jsonl에 보존)` };
+      const next = reduce(state, event);
+      this.append(event, next.state, next.effects);
+      state = next.state;
+      effects = next.effects;
+    } else {
+      this.writeSnapshot(state);
+    }
+    return { state, effects, notes };
   }
 
   lock(goalId: string, at: string): () => void {

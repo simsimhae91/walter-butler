@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import test from 'node:test';
-import type { ButlerReport, GateReport } from '../src/types.js';
-import { START, fx, harness } from './helpers/tmp.js';
+import type { MockStep } from '../src/adapters/mock.js';
+import type { ButlerReport, GateReport, WorkerOrder } from '../src/types.js';
+import { START, fx, harness, sh } from './helpers/tmp.js';
 
 const queues = (gate: unknown[], postRuns = 3) => ({
   intent: [fx('brief')],
@@ -89,6 +90,36 @@ test('반려 상한을 넘으면 주인에게 묻고(코드 3), "받아들인다
     const report = fs.readFileSync(done.state.reportPath, 'utf8');
     assert.match(report, /m2 CLI 진입점과 사용법 .* 주인 수용\(게이트 기준 미달 상태로 닫음\)/);
     assert.match(report, /주인 답변: .* → 2\) 지금 결과를 받아들인다 \(메모: 이번엔 이대로\)/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('문지기는 마일스톤 전체를 본다: 중단된 첫 시도의 커밋도 증거로 인정된다', async () => {
+  // m1 첫 시도: store.mjs를 커밋한 뒤 멈춘다 → 관제 ABORT → 재시도는 테스트 파일만 더한다
+  const script = (order: WorkerOrder): MockStep[] => {
+    if (order.milestoneId === 'm1' && order.reason === 'work') {
+      return [{ write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } }, { commit: 'feat: store' }, { sleepMs: 600000 }];
+    }
+    if (order.milestoneId === 'm1') {
+      return [{ write: { path: 'test/store.test.mjs', content: '// tests\n' } }, { commit: 'test: store' }, { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 }];
+    }
+    return [
+      { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } }, { commit: 'feat: cli' },
+      { emit: '검증: node todo.mjs add 우유 && node todo.mjs list → 1. [ ] 우유' }, { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+    ];
+  };
+  const h = harness({ ...queues([fx('gate-pass-m1'), fx('gate-pass-m2')], 2), monitor: [fx('monitor-abort')] }, { script });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0);
+    assert.equal(state.gateRejects, 0, 'm1.d1의 증거(src/store.mjs)는 첫 시도의 커밋이다');
+    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'work'], ['m1', 'retry'], ['m2', 'work']]);
+    const gateCall = h.runner.callsFor('gate')[0]?.userMessage ?? '';
+    assert.match(gateCall, /커밋 \(2개\)/);
+    assert.match(gateCall, /- src\/store\.mjs\n- test\/store\.test\.mjs/);
+    assert.equal(sh(h.repo, 'git', ['rev-list', '--count', `main..${state.branch}`]), '3');
+    assert.match(fs.readFileSync(state.reportPath, 'utf8'), /브랜치 `walter\/g-[^`]+` · 커밋 3개/);
   } finally {
     h.cleanup();
   }

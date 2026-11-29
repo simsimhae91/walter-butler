@@ -22,6 +22,7 @@ export interface MockAdapterOptions {
   script?: MockScript;            // 테스트가 직접 넣는 스크립트
   scriptPath?: string | null;     // WALTER_MOCK_SCRIPT
   scriptsDir?: string;            // 기본 test/fixtures/scripts
+  stepDelayMs?: number;           // WALTER_MOCK_DELAY_MS: 데모에서 단계마다 쉬어 가게 한다
 }
 
 /** dist/src/adapters/mock.js 기준으로 저장소의 test/fixtures를 찾는다. */
@@ -180,7 +181,9 @@ export class MockAdapter implements WorkerAdapter {
 
   async start(order: WorkerOrder): Promise<WorkerHandle> {
     this.starts.push(order);
-    const handle = new MockHandle(order, this.script(order), this.opts.clock, (reason) => this.stops.push({ runId: order.runId, reason }));
+    const delay = this.opts.stepDelayMs ?? 0;
+    const steps = this.script(order).map((step) => (delay > 0 ? { ...step, sleepMs: Math.max(step.sleepMs ?? 0, delay) } : step));
+    const handle = new MockHandle(order, steps, this.opts.clock, (reason) => this.stops.push({ runId: order.runId, reason }));
     this.handles.push(handle);
     void handle.play();
     return handle;

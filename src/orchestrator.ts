@@ -14,6 +14,7 @@ import type {
 } from './types.js';
 import { excludeWalterDir, prepareWorkspace, repoSnapshot } from './util/diff.js';
 import { newGoalId } from './util/ids.js';
+import { isAlive, terminate, captureSync } from './util/proc.js';
 import { RealClock, type Clock } from './util/time.js';
 
 export { Engine, exitCodeFor } from './orchestrator/engine.js';
@@ -189,19 +190,26 @@ export class Orchestrator {
   }
 
   async resume(goalId?: string): Promise<Outcome> {
-    const id = this.requireGoal(goalId);
+    const id = goalId ?? this.store.activeGoalId();
+    if (!id) throw new UsageError(`이어갈 목표가 없습니다 (${this.store.root}). 먼저 walter run "<요청>"`);
+    if (!fs.existsSync(this.store.goalFile(id, 'events.jsonl'))) throw new UsageError(`목표 ${id}를 찾지 못했습니다 (${this.store.goalDir(id)})`);
     return this.locked(id, async () => {
-      const state = this.load(id);
+      // 점진적 복구: 스냅샷 + 그 뒤 이벤트 재생. 로그가 잘렸으면 추측으로 잇지 않는다(§11.2).
+      const recovered = this.store.recover(id, this.now());
+      for (const note of recovered.notes) this.out(`${tag('recover')}${note}`);
+      const state = recovered.state;
+      await cleanupStaleWorkers(this.store, id, this.out);
+      const engine = this.build(state, id, state.butlerBackend, state.workers, state.workdir);
+      for (const effect of recovered.effects) await engine.effects.run(effect, state);
       if (state.phase === 'DONE') {
         this.out(`${tag('done')}이미 끝난 목표입니다 · ${state.reportPath}`);
         return { code: 0, state };
       }
       if (state.phase === 'AWAITING_OWNER') {
-        for (const question of this.openQuestions(state)) this.out(renderQuestionCard(question));
+        if (recovered.effects.length === 0) for (const question of this.openQuestions(state)) this.out(renderQuestionCard(question));
         return { code: 3, state };
       }
       this.out(`${tag('resume')}goal ${id} · ${state.phase}에서 이어 갑니다`);
-      const engine = this.build(state, id, state.butlerBackend, state.workers, state.workdir);
       const code = await engine.run([{ type: 'OWNER_RESUME', at: this.now() }]);
       return { code, state: engine.state as GoalState };
     });
@@ -256,9 +264,10 @@ export class Orchestrator {
     const id = this.requireGoal(o.goalId);
     this.store.appendInbox(id, { at: this.now(), kind: o.abort ? 'abort' : 'steer', text });
     const state = this.load(id);
+    const what = o.abort ? '중단 요청을 넣었습니다.' : '지시를 넣었습니다.';
     this.out(state.phase === 'RUNNING'
-      ? `${o.abort ? '중단 요청' : '지시'}을 넣었습니다. 다음 관찰(${Math.round(state.limits.pollIntervalMs / 1000)}초 이내)에 반영됩니다.`
-      : `${o.abort ? '중단 요청' : '지시'}을 넣었습니다. 지금은 ${state.phase} 단계라, 수행원이 다시 돌 때 반영됩니다.`);
+      ? `${what} 다음 관찰(${Math.round(state.limits.pollIntervalMs / 1000)}초 이내)에 반영됩니다.`
+      : `${what} 지금은 ${state.phase} 단계라, 수행원이 다시 돌 때 반영됩니다.`);
     return state;
   }
 
@@ -285,4 +294,42 @@ export class Orchestrator {
   async shutdown(): Promise<void> {
     await this.engine?.effects.shutdown();
   }
+}
+
+/** `ps`로 그 pid의 명령줄을 본다. 볼 수 없으면 null. */
+export function commandOfPid(pid: number): string | null {
+  const ps = captureSync('ps', ['-ww', '-p', String(pid), '-o', 'command='], { timeoutMs: 5000 });
+  return ps.error === null && ps.code === 0 && ps.stdout.trim() ? ps.stdout.trim() : null;
+}
+
+/**
+ * 엔진이 죽으면서 남긴 수행원 프로세스를 정리한다(자식 프로세스를 남기지 않는다).
+ * pid가 다른 프로세스에 재사용됐을 수 있으므로, 명령줄에 이 목표의 id가 보일 때만 끝낸다.
+ * 확인할 수 없으면 건드리지 않고 알린다.
+ */
+export async function cleanupStaleWorkers(
+  store: Store, goalId: string, out: (line: string) => void, lookup: (pid: number) => string | null = commandOfPid,
+): Promise<number[]> {
+  const runs = path.join(store.goalDir(goalId), 'runs');
+  if (!fs.existsSync(runs)) return [];
+  const killed: number[] = [];
+  for (const run of fs.readdirSync(runs)) {
+    const pidFile = path.join(runs, run, 'worker.pid');
+    if (!fs.existsSync(pidFile)) continue;
+    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+    if (!Number.isInteger(pid) || pid <= 0 || !isAlive(pid)) {
+      fs.rmSync(pidFile, { force: true });
+      continue;
+    }
+    const command = lookup(pid);
+    if (command !== null && command.includes(goalId)) {
+      await terminate(pid, 3000);
+      killed.push(pid);
+      fs.rmSync(pidFile, { force: true });
+      out(`${tag('recover')}남아 있던 수행원 프로세스(pid ${pid}, ${run})를 끝냈습니다`);
+    } else {
+      out(`${tag('recover')}pid ${pid}(${run})가 살아 있지만 이 목표의 수행원인지 확인하지 못해 건드리지 않았습니다. 직접 확인하세요: ps -p ${pid}`);
+    }
+  }
+  return killed;
 }

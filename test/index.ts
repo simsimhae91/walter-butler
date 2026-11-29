@@ -11,3 +11,5 @@ import './adapter-sz.test.js';
 import './gate-reject-retry.test.js';
 import './redteam-block-escalation.test.js';
 import './monitor-steer-abort.test.js';
+import './store.resume.test.js';
+import './retro-profile.test.js';

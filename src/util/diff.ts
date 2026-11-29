@@ -71,6 +71,12 @@ export function diffStat(dir: string, base: string | null): string {
   return parts.join('\n');
 }
 
+/** 그 브랜치에만 있는 커밋 수(다른 브랜치에서 닿지 않는 것). 셀 수 없으면 null. */
+export function branchCommitCount(repoPath: string, branch: string): number | null {
+  const res = git(repoPath, ['rev-list', '--count', branch, '--not', `--exclude=${branch}`, '--branches']);
+  return res.ok && /^\d+$/.test(res.out) ? Number(res.out) : null;
+}
+
 export interface RepoSnapshot { isGit: boolean; head: string | null; branch: string | null; dirty: boolean }
 
 export function repoSnapshot(dir: string): RepoSnapshot {

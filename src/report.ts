@@ -115,7 +115,9 @@ export function statusLabel(state: GoalState, scope?: 'milestone' | 'final' | 'b
 }
 
 /** §12.3 REPORT.md. */
-export function renderReport(state: GoalState, lines: EventLine[], scope: 'milestone' | 'final' | 'blocked', profileAdded: ProfileAddition[] = []): string {
+export function renderReport(
+  state: GoalState, lines: EventLine[], scope: 'milestone' | 'final' | 'blocked', profileAdded: ProfileAddition[] = [], branchCommits: number | null = null,
+): string {
   const title = state.brief?.goal ?? state.request;
   const total = state.plan?.milestones.length ?? 0;
   const lastGate = state.completed.at(-1)?.gate ?? null;
@@ -126,11 +128,11 @@ export function renderReport(state: GoalState, lines: EventLine[], scope: 'miles
     const checks = (c.gate?.checked ?? []).filter((check) => check.met).map((check) => `${check.criterionId}: ${check.evidence}${ref}`);
     return checks.length > 0 ? checks : [`${c.milestoneId}: ${c.acceptedByOwner ? '게이트 증거 없음 — 주인이 수용' : '기록된 증거 없음'}${ref}`];
   });
-  const commits = state.completed.flatMap((c) => c.commits);
+  const commits = branchCommits ?? state.completed.flatMap((c) => c.commits).length;
   const where = [
-    state.branch ? `브랜치 \`${state.branch}\` · 커밋 ${commits.length}개` : 'git 브랜치 없음(제자리 작업)',
+    state.branch ? `브랜치 \`${state.branch}\` · 커밋 ${commits}개` : 'git 브랜치 없음(제자리 작업)',
     `작업 폴더 \`${state.workdir}\``,
-    ...(state.branch ? [`확인: \`git -C ${state.repoPath} log --oneline ${state.branch} -n ${Math.max(commits.length, 1)}\``] : []),
+    ...(state.branch ? [`확인: \`git -C ${state.repoPath} log --oneline ${state.branch} -n ${Math.max(commits, 1)}\``] : []),
   ];
   const remaining: string[] = [];
   if (scope !== 'final') {

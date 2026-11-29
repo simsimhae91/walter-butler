@@ -26,7 +26,7 @@ function unavailable(id: WorkerId, detail: string): WorkerAdapter {
 export function resolveAdapter(id: WorkerId, deps: AdapterDeps): WorkerAdapter {
   switch (id) {
     case 'mock':
-      return new MockAdapter({ clock: deps.clock, scriptPath: deps.env.WALTER_MOCK_SCRIPT ?? null });
+      return new MockAdapter({ clock: deps.clock, scriptPath: deps.env.WALTER_MOCK_SCRIPT ?? null, stepDelayMs: Number(deps.env.WALTER_MOCK_DELAY_MS ?? 0) || 0 });
     case 'claude':
       return new ClaudeAdapter({ config: deps.config.adapters.claude, env: deps.env });
     case 'codex':
