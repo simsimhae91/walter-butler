@@ -85,6 +85,8 @@ test('모든 집사 호출에 주인 프로파일과 브리프가 인라인된�
       const message = h.runner.callsFor(role)[0]?.userMessage ?? '';
       assert.match(message, /## 작업 방식\n- 작업은 격리된 git worktree에서 한다/, `${role}: 작업 방식`);
       assert.match(message, /수행원은 변경을 이 작업 브랜치에 커밋으로 남긴다/, `${role}: 커밋 규칙`);
+      // 원래 브랜치·작업 트리를 지키는 것은 walter의 일이다: 기준으로 쓰면 수행원이 작업 폴더 밖을 확인해야 한다
+      assert.match(message, /원래 브랜치와 원래 작업 트리를 건드리지 않는 것은 walter가 보장한다\. 완료 기준·완료 조건으로 쓰지 않는다/, `${role}: walter가 보장하는 것`);
     }
     const intentMessage = h.runner.callsFor('intent')[0]?.userMessage ?? '';
     assert.match(intentMessage, /## 저장소 파일 \(1개\)\nREADME\.md/);

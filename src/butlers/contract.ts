@@ -245,6 +245,7 @@ export function renderWorkspace(ctx: ButlerContext): string {
     `- 작업은 격리된 git worktree에서 한다${state.branch ? `: ${state.workdir} (브랜치 ${state.branch})` : ' (실행할 때 walter/<목표 id> 브랜치와 worktree가 만들어진다)'}. 원래 브랜치${repo.branch ? ` ${repo.branch}` : ''}와 원래 작업 트리는 건드리지 않는다.`,
     '- 수행원은 변경을 이 작업 브랜치에 커밋으로 남긴다. 커밋은 walter가 결과를 전달하는 방식이라 주인에게 물을 일도, 가정으로 적을 일도 아니다.',
     '- 완료 기준·지시서에 "커밋하지 않는다"를 넣지 않는다. 원래 브랜치로의 병합과 push·배포는 수행원이 하지 않고 주인이 직접 한다.',
+    '- 원래 브랜치와 원래 작업 트리를 건드리지 않는 것은 walter가 보장한다. 완료 기준·완료 조건으로 쓰지 않는다(수행원은 작업 폴더 안에서만 확인할 수 있다).',
   ].join('\n');
 }
 
