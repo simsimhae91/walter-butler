@@ -143,7 +143,9 @@ export const gate: ButlerDef<GateReport> = {
     const prior = state.gate?.verdict === 'REJECT' && state.gate.milestoneId === milestone?.id ? state.gate : null;
     const confirmed = prior ? prior.checked.filter((c) => c.met && !(prior.enforced ?? []).some((reason) => reason.startsWith(`${c.criterionId}:`))) : [];
     const change = ctx.facts?.runChange;
-    const sinceThen = !change ? '' : change.commits + change.files === 0
+    const sinceThen = !change ? '' : !change.known
+      ? '이번 실행에서 코드가 바뀌었는지 walter가 잴 수 없다(git 저장소가 아니다): 위 기준도 이번 실행의 출력으로 다시 확인한다.'
+      : change.commits + change.files === 0
       ? `이번 실행에서 코드는 바뀌지 않았다(새 커밋 0개, 바뀐 파일 0개): 위 기준의 증거는 그대로 유효하다. 다시 증명하게 하지 말고 그 증거를 evidence에 다시 적는다.`
       : `이번 실행에서 코드가 바뀌었다(새 커밋 ${change.commits}개, 바뀐 파일 ${change.files}개): 위 기준도 이번 실행의 출력으로 다시 확인한다.`;
     return [

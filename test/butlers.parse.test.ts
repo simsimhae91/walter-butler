@@ -25,7 +25,7 @@ const FACTS: EvidenceFacts = {
   finalMessage: '무엇을 했나: CLI를 만들었습니다. 모든 검증을 마쳤고 문제 없습니다.',
   logText: 'm2 시작\n[tool] bash: node todo.mjs add 우유 && node todo.mjs list\n[result] 추가: 1. 우유\n1. [ ] 우유\n[tool] bash: node --test\n[result] tests 2, pass 2, fail 0\n무엇을 했나: CLI를 만들었습니다. 모든 검증을 마쳤고 문제 없습니다.\n',
   toolOutput: '[result] 추가: 1. 우유\n1. [ ] 우유\n[result] tests 2, pass 2, fail 0\n',
-  logTail: '', checks: '', diffStat: '', runChange: { commits: 1, files: 3 }, carriedRuns: 0,
+  logTail: '', checks: '', diffStat: '', runChange: { commits: 1, files: 3, known: true }, carriedRuns: 0,
 };
 
 test('정상 JSON은 7개 역할 모두 계약을 통과한다', () => {
@@ -197,6 +197,17 @@ test('게이트 검증기: 정직한 증거를 막지 않는다(파일·커밋 �
   // 영어 문장의 어포스트로피가 백틱 인용을 삼키지 않고, 한국어 조사가 붙은 작은따옴표도 읽는다
   assert.equal(citesWorkerResult("the worker's output `tests 2, pass 2, fail 0` isn't faked", facts), true);
   assert.equal(citesWorkerResult("list 출력에 '1. [ ] 우유'가 있다", facts), true);
+});
+
+test('문지기 프롬프트: 코드가 바뀌었는지 잴 수 없는 폴더에서는 "바뀌지 않았다"고 말하지 않는다', () => {
+  const state = { ...atLastGate(), gate: fx<GateReport>('gate-reject-m2') };
+  const message = (runChange: EvidenceFacts['runChange']) => gate.buildUserMessage(ctxFor(state, 'milestone', { facts: { ...FACTS, runChange } }));
+  assert.match(message({ commits: 0, files: 0, known: true }), /이번 실행에서 코드는 바뀌지 않았다\(새 커밋 0개, 바뀐 파일 0개\): 위 기준의 증거는 그대로 유효하다/);
+  assert.match(message({ commits: 1, files: 2, known: true }), /이번 실행에서 코드가 바뀌었다\(새 커밋 1개, 바뀐 파일 2개\)/);
+  // git 저장소가 아니면 walter는 변화를 재지 못하고, 검증기도 앞선 실행의 출력을 싣지 않는다
+  const unknown = message({ commits: 0, files: 0, known: false });
+  assert.ok(!unknown.includes('코드는 바뀌지 않았다'));
+  assert.match(unknown, /이번 실행에서 코드가 바뀌었는지 walter가 잴 수 없다\(git 저장소가 아니다\): 위 기준도 이번 실행의 출력으로 다시 확인한다/);
 });
 
 test('게이트 검증기: 증거가 비었거나 "없음"이거나 인용이 없으면 PASS를 강제 REJECT로 내린다', () => {

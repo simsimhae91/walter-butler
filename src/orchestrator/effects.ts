@@ -454,7 +454,7 @@ export class Effects {
       finalMessage: maskSecrets(result.finalMessage),
       logText,
       toolOutput,
-      runChange: { commits: result.commits.length, files: result.filesTouched.length },
+      runChange: { commits: result.commits.length, files: result.filesTouched.length, known: isGit },
       carriedRuns: valid.carried,
       logTail: tailClip(logText),
       checks: tailClip(checks, 40),

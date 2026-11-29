@@ -36,7 +36,7 @@ export interface EvidenceFacts {
   finalMessage: string;     // 수행원이 쓴 완료 보고(주장)
   logText: string;          // 실행 로그 전문(수행원이 쓴 글이 섞여 있다)
   toolOutput: string;       // 도구가 낸 출력만(인용 대조용). 수행원이 쓴 글도, 수행원이 넣은 명령 문구도 들어 있지 않다
-  runChange: { commits: number; files: number };   // 이번 실행에서 새로 생긴 커밋·바뀐 파일 수
+  runChange: { commits: number; files: number; known: boolean };   // 이번 실행에서 새로 생긴 커밋·바뀐 파일 수. git으로 잴 수 없으면 known=false
   carriedRuns: number;      // toolOutput에 함께 실린 앞선 실행 수(그 뒤로 코드가 바뀌지 않아 출력이 여전히 유효한 것만)
   logTail: string;          // 프롬프트용으로 자른 꼬리
   checks: string;           // 도구 출력에서 검증·테스트로 보이는 줄
