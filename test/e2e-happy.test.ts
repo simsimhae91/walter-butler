@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
+import type { MockStep } from '../src/adapters/mock.js';
 import { main } from '../src/cli.js';
 import { UsageError } from '../src/orchestrator.js';
+import type { WorkerOrder } from '../src/types.js';
 import { START, fx, gitRepo, harness, rm, sh, tmpDir } from './helpers/tmp.js';
 
 const HAPPY = () => ({
@@ -103,6 +105,30 @@ test('모든 집사 호출에 주인 프로파일과 브리프가 인라인된�
     assert.ok(!toolRecord.includes('m2 시작') && !toolRecord.includes('검증:'), '수행원이 쓴 글은 들어가지 않는다');
     // 수행원에게도 알린다: 보고에 적는 것이 아니라 실행한 기록이 증거다
     assert.match(h.adapter.starts[0]?.prompt ?? '', /문지기는 네가 쓴 글이 아니라 실제로 실행된 명령과 그 출력을 근거로 판정한다/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('실행 로그: 연달아 온 진행 표식은 쌓지 않는다(같은 표식은 한 줄, 도구 실행 중 신호는 마지막 것만)', async () => {
+  const script = (order: WorkerOrder): MockStep[] => (order.milestoneId === 'm1'
+    ? [
+      { emit: '[writing]' }, { emit: '[writing]' }, { emit: '[writing]' },
+      { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } }, { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
+      { emit: '[running] Bash 30초째' }, { emit: '[running] Bash 60초째' }, { emit: '[running] Bash 90초째' },
+      { commit: 'feat: store' }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
+    ]
+    : [
+      { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } }, { commit: 'feat: cli' },
+      { run: { command: 'node todo.mjs add 우유 && node todo.mjs list', output: '추가: 1. 우유\n1. [ ] 우유' } }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
+    ]);
+  const h = harness(HAPPY(), { script });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0);
+    const transcript = fs.readFileSync(path.join(h.goalDir(state), 'runs', h.adapter.starts[0]?.runId ?? '', 'transcript.log'), 'utf8').split('\n');
+    assert.equal(transcript.filter((line) => line === '[writing]').length, 1);
+    assert.deepEqual(transcript.filter((line) => line.startsWith('[running]')), ['[running] Bash 90초째']);
   } finally {
     h.cleanup();
   }

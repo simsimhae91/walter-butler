@@ -128,6 +128,25 @@ test('관제 출력 계약: 이미 한 지시의 반복, 근거 없는 ABORT, �
   assert.equal(keep.steerMessage, null);
 });
 
+test('관제 프롬프트: 커밋이 없다는 것만으로는 정체가 아니고, 정체로 불려도 돌고 있는 긴 명령은 기다린다', () => {
+  const prompt = monitor.systemPrompt;
+  assert.ok(prompt.includes('진전이 stallPolls 동안 없으면 ABORT.'), '§13의 문장은 그대로 둔다');
+  assert.ok(prompt.includes('커밋이 없다는 것만으로는 정체가 아니다'));
+  assert.ok(prompt.includes('아직 결과가 돌아오지 않은 도구 호출'));
+  assert.ok(prompt.includes('`[running]`'));
+  const state = runningState();
+  const message = monitor.buildUserMessage(ctxFor(state, 'stall', {
+    observation: {
+      milestoneId: 'm1', elapsedMinutes: 9, newCommits: 0, filesTouched: 4, errorRepeats: 0, stallCount: 6, lines: '',
+      lastEvents: '[tool] Bash: npx playwright test onboarding', silentSeconds: 95, streamsWriting: true,
+    },
+  }));
+  assert.match(message, /마지막 수행원 이벤트 이후 침묵: 약 95초/);
+  assert.match(message, /## 마지막 수행원 이벤트 \(최근 3줄\)\n\[tool\] Bash: npx playwright test onboarding/);
+  assert.match(message, /생성 중 신호\(`\[writing\]`\): 켜짐/);
+  assert.match(message, /## 직전 관제 판정\n\(없음\)/);
+});
+
 test('주인이 실행 중에 넣은 지시는 마일스톤이 바뀌어도 남는다: 다음 수행원 지시서와 집사 프롬프트에 실린다', () => {
   const said = 'TypeScript 말고 순수 JS로만 써라';
   const store = new Store('/tmp/repo');

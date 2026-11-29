@@ -19,6 +19,9 @@ export interface RunObservation {
   errorRepeats: number;
   stallCount: number;
   lines: string;            // 지난 관제 이후 수행원 이벤트(이미 잘라 둔 것)
+  lastEvents: string;       // 관제 표시와 무관한 최근 수행원 이벤트 3줄(무엇을 하던 중이었나)
+  silentSeconds: number;    // 마지막 수행원 이벤트 이후 흐른 시간
+  streamsWriting: boolean;  // 수행원이 생성 중 조각 신호([writing])를 내는가. 아니면 긴 출력을 쓰는 동안 조용하다
 }
 
 /** 4·6번 집사가 보는, 방금 끝난 실행의 사실. 게이트 검증기도 이것과 대조한다. */

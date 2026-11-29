@@ -244,6 +244,43 @@ test('stream-json 파서: 훅·생각 토큰 같은 시스템 줄은 로그를 �
   assert.ok(line({ type: 'system', subtype: 'something_new', detail: 1 }).events[0]?.kind === 'text', '모르는 시스템 줄은 여전히 text로 남긴다');
 });
 
+test('stream-json 파서: 생성 중·도구 실행 중 신호는 짧은 표식 한 줄이 된다(살아 있는 수행원이 침묵으로 보이지 않게)', () => {
+  const line = (obj: unknown) => parseClaudeLine(JSON.stringify(obj), 't');
+  const delta = (d: unknown) => line({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: d } }).events;
+  // 긴 파일을 쓰는 동안에는 완성된 메시지가 몇 분씩 오지 않는다. 조각이 오는 것이 "쓰는 중"이라는 유일한 신호다
+  assert.deepEqual(delta({ type: 'input_json_delta', partial_json: '{"file_path":' }), [{ kind: 'text', at: 't', text: '[writing]' }]);
+  assert.deepEqual(delta({ type: 'text_delta', text: '구현을' }), [{ kind: 'text', at: 't', text: '[writing]' }]);
+  assert.deepEqual(delta({ type: 'thinking_delta', thinking: '...' }), [{ kind: 'text', at: 't', text: '[thinking]' }]);
+  // 조각의 내용은 로그에 싣지 않는다(완성된 메시지가 따로 온다). 조각이 아닌 스트림 줄은 버린다
+  assert.deepEqual(line({ type: 'stream_event', event: { type: 'message_start', message: { id: 'm' } } }).events, []);
+  assert.deepEqual(line({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 } }).events, []);
+  // 도구 호출이 오래 걸리면 CLI가 30초마다 내는 신호
+  assert.deepEqual(line({ type: 'tool_progress', tool_use_id: 'toolu_1-heartbeat-0', tool_name: 'Bash', parent_tool_use_id: 'toolu_1', elapsed_time_seconds: 30, heartbeat: true }).events,
+    [{ kind: 'text', at: 't', text: '[running] Bash 30초째' }]);
+  assert.deepEqual(line({ type: 'system', subtype: 'task_started', task_id: 'b1', description: 'Run the test suite', is_backgrounded: false, task_type: 'local_bash' }).events,
+    [{ kind: 'text', at: 't', text: '[task] 시작: Run the test suite' }]);
+  assert.deepEqual(line({ type: 'system', subtype: 'task_started', task_id: 'b2', description: 'Start dev server', is_backgrounded: true, task_type: 'local_bash' }).events,
+    [{ kind: 'text', at: 't', text: '[task] 시작(백그라운드): Start dev server' }]);
+  assert.deepEqual(line({ type: 'system', subtype: 'task_notification', task_id: 'b1', status: 'completed', summary: 'Run the test suite' }).events,
+    [{ kind: 'text', at: 't', text: '[task] completed: Run the test suite' }]);
+});
+
+test('claude 어댑터: 쏟아지는 생성 중 조각은 표식 몇 줄로 줄이고, 최종 보고는 그대로다', async () => {
+  const s = setup({ FAKE_STREAM: '400' }, ['--include-partial-messages']);
+  try {
+    const handle = await s.adapter.start(orderFor(s.repo, s.runDir));
+    const result = await handle.waitDone();
+    const writing = handle.events(0).filter((e) => e.kind === 'text' && e.text === '[writing]').length;
+    assert.ok(writing >= 1, '쓰는 중이라는 신호는 남는다(진전으로 센다)');
+    assert.ok(writing < 100, `조각 400줄이 표식 ${writing}줄로 줄었다`);
+    assert.equal(result.finalMessage, '완료: 파일 2개를 만들었습니다');
+    // 원문은 그대로 남는다
+    assert.equal(fs.readFileSync(path.join(s.runDir, 'stdout.jsonl'), 'utf8').split('\n').filter((l) => l.includes('"stream_event"')).length, 402);
+  } finally {
+    rm(s.root);
+  }
+});
+
 test('stream-json 파서: result의 is_error는 error 이벤트, 깨진 줄은 text', () => {
   const failed = parseClaudeLine(JSON.stringify({ type: 'result', is_error: true, result: '권한이 없어 중단' }), 't');
   assert.deepEqual(failed.events, [{ kind: 'error', at: 't', message: '권한이 없어 중단' }]);
@@ -322,9 +359,10 @@ test('walter init·doctor: --help에 실제로 있는 플래그만 기본값으�
     const env = { PATH: process.env.PATH ?? '', WALTER_CLAUDE_BIN: fakeBin('fake-claude.mjs'), WALTER_CODEX_BIN: path.join(root, 'no-codex'), WALTER_SZ_BIN: fakeBin('fake-claude.mjs') };
     const detected = await detectConfig(DEFAULT_CONFIG, env, ['claude', 'codex', 'butler']);
     // 헤드리스 수행원이 테스트 실행·커밋까지 하려면 auto 모드가 필요하다(acceptEdits로는 셸 명령이 전부 승인 대기에 걸린다)
-    assert.deepEqual(detected.config.adapters.claude.extraArgs, ['--permission-mode', 'auto']);
-    const older = await detectConfig(DEFAULT_CONFIG, { ...env, FAKE_HELP_NO_AUTO: '1' }, ['claude']);
-    assert.deepEqual(older.config.adapters.claude.extraArgs, ['--permission-mode', 'acceptEdits'], 'auto가 없는 CLI에서는 추측하지 않는다');
+    // 생성 중 조각도 받는다: 긴 파일을 쓰는 동안 스트림이 몇 분씩 조용해 정체로 오인되는 것을 막는다
+    assert.deepEqual(detected.config.adapters.claude.extraArgs, ['--permission-mode', 'auto', '--include-partial-messages']);
+    const older = await detectConfig(DEFAULT_CONFIG, { ...env, FAKE_HELP_NO_AUTO: '1', FAKE_HELP_NO_PARTIAL: '1' }, ['claude']);
+    assert.deepEqual(older.config.adapters.claude.extraArgs, ['--permission-mode', 'acceptEdits'], '--help에 없는 플래그는 추측하지 않는다');
     assert.deepEqual(detected.config.adapters.codex.extraArgs, [], '설치 안 된 CLI의 플래그는 추측하지 않는다');
     assert.deepEqual(detected.config.butler.extraArgs, ['--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'project,local', '--no-session-persistence'],
       '집사 호출은 도구·MCP·스킬·개인 설정 없이, 세션 기록도 남기지 않는다');
@@ -339,7 +377,7 @@ test('walter init·doctor: --help에 실제로 있는 플래그만 기본값으�
     const io = { out: (line: string) => out.push(line), err: (line: string) => out.push(line), env, cwd: root };
     assert.equal(await main(['init', '--repo', 'proj'], io), 0);
     const config = JSON.parse(fs.readFileSync(path.join(root, 'proj', '.walter', 'config.json'), 'utf8'));
-    assert.deepEqual(config.adapters.claude.extraArgs, ['--permission-mode', 'auto']);
+    assert.deepEqual(config.adapters.claude.extraArgs, ['--permission-mode', 'auto', '--include-partial-messages']);
     assert.match(fs.readFileSync(path.join(root, 'proj', '.walter', 'owner-profile.md'), 'utf8'), /## 취향\n- 결과 보고는 결론부터, 근거는 그다음\./);
     assert.equal(await main(['init', '--repo', 'proj'], io), 0, '두 번 해도 기존 파일을 건드리지 않는다');
 

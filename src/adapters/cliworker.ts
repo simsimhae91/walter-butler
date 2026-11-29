@@ -32,6 +32,9 @@ export interface CliWorkerSpec {
 const clip = (text: string, max = 4000): string => (text.length > max ? `${text.slice(0, max)}…[잘림 ${text.length - max}자]` : text);
 export const clipText = clip;
 
+/** 내용 없이 "살아 있다"만 알리는 표식 줄: `[thinking]`, `[writing]`. */
+export const isMarker = (text: string): boolean => /^\[[a-z]+\]$/.test(text);
+
 /**
  * 자식 프로세스 하나(STEER로 다시 띄우면 여러 구간)를 수행원 핸들로 감싼다.
  * - stdout/stderr 원문은 runDir에 남긴다(stdout.jsonl, stderr.log).
@@ -56,6 +59,8 @@ export class CliWorkerHandle implements WorkerHandle {
   private finished = false;
   private finalMessage = '';
   private lastText = '';
+  private lastMarker = '';
+  private lastMarkerAt = 0;
   private lastProgress = '';
   private readonly base: string | null;
   private readonly isGit: boolean;
@@ -155,7 +160,15 @@ export class CliWorkerHandle implements WorkerHandle {
     if (parsed.finalMessage !== undefined) this.finalMessage = parsed.finalMessage;
     if (parsed.denials) this.denials = [...new Set([...this.denials, ...parsed.denials])];
     for (const event of parsed.events) {
-      if (event.kind === 'text') this.lastText = event.text; // 수행원이 직접 낸 마지막 글(최종 보고가 따로 없을 때 쓴다)
+      if (event.kind === 'text' && isMarker(event.text)) {
+        // 생성 중 조각은 초당 수십 줄이 온다. 같은 표식은 관찰 주기에 한 번만 남긴다(진전으로 세기에는 그것으로 충분하다)
+        const now = Date.now();
+        if (event.text === this.lastMarker && now - this.lastMarkerAt < this.spec.progressMs) continue;
+        this.lastMarker = event.text;
+        this.lastMarkerAt = now;
+      } else if (event.kind === 'text') {
+        this.lastText = event.text; // 수행원이 직접 낸 마지막 글(최종 보고가 따로 없을 때 쓴다)
+      }
       this.push(event);
     }
   }

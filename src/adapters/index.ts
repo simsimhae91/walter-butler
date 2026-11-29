@@ -65,6 +65,12 @@ export async function detectConfig(base: WalterConfig, env: NodeJS.ProcessEnv, w
       config.adapters[id].extraArgs = ['--permission-mode', 'acceptEdits'];
       notes.push(`수행원 ${id}: --permission-mode acceptEdits (파일 수정만 허용. 셸 명령은 승인 대기에 걸려 수행원이 테스트·커밋을 못 할 수 있습니다)`);
     }
+    if (text.includes('--include-partial-messages')) {
+      // 실측: 수행원이 긴 파일 하나를 쓰는 동안 스트림에는 완성된 메시지가 올 때까지(600줄에 149초) 한 줄도 오지 않는다.
+      // 조각을 받아야 "쓰는 중"과 "멈춤"을 가릴 수 있다. 조각의 내용은 로그에 싣지 않는다.
+      config.adapters[id].extraArgs = [...config.adapters[id].extraArgs, '--include-partial-messages'];
+      notes.push(`수행원 ${id}: --include-partial-messages (긴 출력을 쓰는 동안에도 살아 있는지 봅니다. 없으면 쓰는 중인 수행원이 정체로 보일 수 있습니다)`);
+    }
   }
   if (which.includes('codex') && config.adapters.codex.extraArgs.length === 0) {
     const text = await help(binFor('codex', { env, config: config.adapters.codex }), ['exec', '--help']);

@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isMarker } from '../adapters/cliworker.js';
 import { renderWorkerEvent } from '../adapters/types.js';
 import { BUTLERS, consult, ownerWordsForWorker } from '../butlers/index.js';
 import type { ButlerContext, ButlerDef, EvidenceFacts, RunObservation, WorkerStatus } from '../butlers/index.js';
@@ -115,6 +116,7 @@ export class Effects {
   private commitsAtMonitor = 0;
   private lastPrinted = '';
   private lastErrorRepeats = 0;
+  private lastEventAt = 0;          // 수행원 이벤트를 마지막으로 본 시각(엔진 시계). 침묵이 얼마나 됐는지 관제에게 알려 준다
   private profileAdded: ProfileAddition[] = [];
 
   constructor(private readonly deps: EngineDeps) {}
@@ -272,6 +274,7 @@ export class Effects {
       this.cursor = 0;
       this.lines = [];
       this.record = [];
+      this.lastEventAt = this.deps.clock.now().getTime();
       this.commits = 0;
       this.files = 0;
       this.monitorMark = 0;
@@ -319,10 +322,14 @@ export class Effects {
         newLines += 1;
         const line = renderWorkerEvent(event);
         if (event.kind === 'tool' || ((event.kind === 'text' || event.kind === 'error') && event.from === 'tool')) this.record.push(line);
-        // 생각 중 신호는 진전으로는 세되, 로그에는 연달아 쌓지 않는다
-        if (!(line === '[thinking]' && this.lines.at(-1) === line)) this.lines.push(line);
+        // 진행 표식은 진전으로는 세되 로그에는 쌓지 않는다: 같은 표식은 한 줄, 도구 실행 중 신호는 마지막 것만 남긴다
+        const last = this.lines.at(-1);
+        if (isMarker(line) && last === line) continue;
+        if (line.startsWith('[running] ') && last?.startsWith('[running] ')) this.lines[this.lines.length - 1] = line;
+        else this.lines.push(line);
       }
     }
+    if (newLines > 0) this.lastEventAt = this.deps.clock.now().getTime();
     const newCommits = Math.max(0, commits - this.commits);
     this.commits = commits;
     this.files = files;
@@ -356,6 +363,10 @@ export class Effects {
       errorRepeats: this.lastErrorRepeats,
       stallCount: state.stallCount,
       lines: tailClip(this.lines.slice(this.monitorMark).join('\n')),
+      // 관제 표시와 무관하게: 수행원이 마지막으로 무엇을 하고 있었는지, 그 뒤로 얼마나 조용했는지
+      lastEvents: tailClip(this.lines.slice(-3).join('\n'), 3, 2048),
+      silentSeconds: Math.max(0, Math.round((this.deps.clock.now().getTime() - (this.lastEventAt || started)) / 1000)),
+      streamsWriting: state.currentRun ? (this.deps.workerArgs?.(state.currentRun.worker) ?? []).includes('--include-partial-messages') : false,
     };
   }
 

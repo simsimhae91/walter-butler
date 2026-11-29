@@ -22,6 +22,19 @@ export function parseClaudeLine(line: string, at: string): ParsedLine {
   const obj = safeParse(line);
   if (!isRecord(obj)) return raw();
   const sessionId = typeof obj.session_id === 'string' ? obj.session_id : undefined;
+  // 생성 중 조각(--include-partial-messages). 내용은 완성된 메시지로 따로 오므로 싣지 않고, 살아 있다는 표식만 남긴다
+  if (obj.type === 'stream_event') {
+    const event = isRecord(obj.event) ? obj.event : {};
+    const delta = isRecord(event.delta) ? event.delta : {};
+    if (event.type !== 'content_block_delta') return { events: [] };
+    const thinking = delta.type === 'thinking_delta' || delta.type === 'signature_delta';
+    return { events: [{ kind: 'text', at, text: thinking ? '[thinking]' : '[writing]' }] };
+  }
+  // 도구 호출이 오래 걸릴 때 CLI가 30초마다 내는 신호: 그 호출이 아직 돌고 있다
+  if (obj.type === 'tool_progress') {
+    const seconds = typeof obj.elapsed_time_seconds === 'number' ? ` ${Math.round(obj.elapsed_time_seconds)}초째` : '';
+    return { events: [{ kind: 'text', at, text: `[running] ${typeof obj.tool_name === 'string' ? obj.tool_name : 'tool'}${seconds}` }] };
+  }
   if (obj.type === 'init' || (obj.type === 'system' && (obj.subtype === 'init' || obj.subtype === undefined))) {
     return { events: [{ kind: 'init', at, sessionId: sessionId ?? null }], ...(sessionId ? { sessionId } : {}) };
   }
@@ -36,6 +49,10 @@ export function parseClaudeLine(line: string, at: string): ParsedLine {
         return { events: [{ kind: 'text', at, text: `[hook] ${str(obj.hook_name) || 'hook'} 실패(exit ${String(obj.exit_code)}): ${clipText(str(obj.stderr) || str(obj.output), 200)}` }] };
       case 'thinking_tokens':
         return { events: [{ kind: 'text', at, text: '[thinking]' }] }; // 살아 있다는 신호(정체로 오해하지 않게 남긴다)
+      case 'task_started':
+        return { events: [{ kind: 'text', at, text: `[task] 시작${obj.is_backgrounded === true ? '(백그라운드)' : ''}: ${clipText(str(obj.description) || str(obj.task_type) || 'task', 200)}` }] };
+      case 'task_notification':
+        return { events: [{ kind: 'text', at, text: `[task] ${str(obj.status) || 'unknown'}: ${clipText(str(obj.summary) || str(obj.task_id), 200)}` }] };
       case 'permission_denied':
         return { events: [{ kind: 'error', at, message: `[permission] ${str(obj.tool_name) || 'tool'} 실행이 승인되지 않음: ${clipText(str(obj.message) || str(obj.decision_reason), 200)}` }] };
       default:

@@ -6,6 +6,8 @@
 //   FAKE_IGNORE_TERM=1  SIGTERM을 무시한다
 //   FAKE_SZ=1           .sz/log 3줄과 .sz/contract.json을 쓴다
 //   FAKE_EXIT=N         종료 코드
+//   FAKE_STREAM=N       --include-partial-messages를 받았을 때 생성 중 조각(stream_event) 줄을 N개 쏟아 낸다
+//   FAKE_HELP_NO_PARTIAL=1  --help에서 --include-partial-messages를 뺀다(옛 CLI 흉내)
 //   FAKE_ORPHAN=<파일>  출력 파이프를 물려받은 손자 프로세스를 남기고(새 세션), 그 pid를 파일에 적는다
 //   FAKE_BUTLER_REPLY_FILE / FAKE_BUTLER_EXIT / FAKE_BUTLER_SLEEP_MS   --output-format json(집사 두뇌) 모드
 import { execFileSync, spawn } from 'node:child_process';
@@ -24,6 +26,7 @@ if (argv.includes('--version')) {
 if (argv.includes('--help')) {
   console.log([
     env.FAKE_HELP_NO_AUTO ? '  --permission-mode <mode>  (choices: "acceptEdits", "plan")' : '  --permission-mode <mode>  (choices: "acceptEdits", "auto", "plan")',
+    ...(env.FAKE_HELP_NO_PARTIAL ? [] : ['  --include-partial-messages  Include partial message chunks as they arrive']),
     '  --tools <tools...>  "" for none',
     '  --strict-mcp-config',
     '  --disable-slash-commands',
@@ -64,6 +67,13 @@ if (env.FAKE_SZ) {
   writeFileSync('.sz/contract.json', '{"screens":1}\n');
 }
 
+if (env.FAKE_STREAM && argv.includes('--include-partial-messages')) {
+  emit({ type: 'stream_event', event: { type: 'message_start', message: { id: 'msg_fake' } }, session_id: session });
+  for (let i = 0; i < Number(env.FAKE_STREAM); i++) {
+    emit({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: `조각 ${i}` } }, session_id: session });
+  }
+  emit({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, session_id: session });
+}
 emit({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: 'a.txt' } }] }, session_id: session });
 writeFileSync(resume ? 'a2.txt' : 'a.txt', 'a\n');
 writeFileSync(resume ? 'b2.txt' : 'b.txt', 'b\n');

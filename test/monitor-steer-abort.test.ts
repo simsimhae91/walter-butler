@@ -107,6 +107,44 @@ test('ABORT 뒤 재시도가 끝까지 가면 완주한다(중단 1회 = aborts 
   }
 });
 
+test('정체 관제는 수행원이 무엇을 하던 중이었는지 본다: 관제 표시가 지나간 뒤에도 마지막 이벤트·침묵 시간·직전 판정이 실린다', async () => {
+  // m1 첫 실행: 명령 하나를 걸고 조용해진다. 첫 정체에서는 기다리고(KEEP), 두 번째 정체에서 끊는다(ABORT)
+  const script = (order: WorkerOrder): MockStep[] => {
+    if (order.milestoneId === 'm1' && order.reason === 'work') {
+      return [{ emit: '의존성을 설치합니다' }, { run: { command: 'npm install', output: 'added 120 packages' } }, { emit: '플로우 테스트를 돌립니다' }, { sleepMs: 600000 }];
+    }
+    if (order.milestoneId === 'm1') {
+      return [
+        { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } }, { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
+        { commit: 'feat: store' }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
+      ];
+    }
+    return [
+      { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } },
+      { commit: 'feat: cli' }, { run: { command: 'node todo.mjs add 우유 && node todo.mjs list', output: '추가: 1. 우유\n1. [ ] 우유' } },
+      { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
+    ];
+  };
+  const h = harness(queues([fx('monitor-keep'), fx('monitor-abort')]), { script });
+  try {
+    const { code } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0);
+    const [first, second] = h.runner.callsFor('monitor').map((call) => call.userMessage);
+    assert.deepEqual(h.runner.callsFor('monitor').map((call) => call.purpose), ['stall', 'stall']);
+    // 첫 정체: 방금 무엇을 하고 있었는지가 보인다
+    assert.match(first ?? '', /## 마지막 수행원 이벤트 \(최근 3줄\)\n\[tool\] bash: npm install\n\[result\] added 120 packages\n플로우 테스트를 돌립니다/);
+    assert.match(first ?? '', /마지막 수행원 이벤트 이후 침묵: 약 [5-7]초/);
+    assert.match(first ?? '', /## 직전 관제 판정\n\(없음\)/);
+    // 두 번째 정체: 지난 관제 뒤로 새 이벤트는 없지만, 하던 일과 누적 침묵, 직전에 기다리기로 한 판정이 그대로 실린다
+    assert.match(second ?? '', /## 지난 관제 이후 수행원 이벤트\n\(없음\)/);
+    assert.match(second ?? '', /## 마지막 수행원 이벤트 \(최근 3줄\)\n\[tool\] bash: npm install\n\[result\] added 120 packages\n플로우 테스트를 돌립니다/);
+    assert.match(second ?? '', /마지막 수행원 이벤트 이후 침묵: 약 1[1-3]초/);
+    assert.match(second ?? '', /## 직전 관제 판정\nKEEP — /);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('ESCALATE: 수행원을 멈추고(owner) 질문 카드를 올린 뒤 코드 3으로 끝난다', async () => {
   const script = (): MockStep[] => [{ sleepMs: 500 }, ...commitEvery(4), { sleepMs: 600000 }];
   const h = harness(queues([fx('monitor-escalate')]), { script });
