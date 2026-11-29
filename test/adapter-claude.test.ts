@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import test from 'node:test';
 import { ClaudeAdapter, detectConfig, resolveAdapter } from '../src/adapters/index.js';
 import { parseClaudeLine } from '../src/adapters/claude.js';
+import { clipEnds } from '../src/adapters/cliworker.js';
 import type { CliWorkerHandle } from '../src/adapters/cliworker.js';
 import { consult, intent } from '../src/butlers/index.js';
 import { main } from '../src/cli.js';
@@ -303,6 +304,23 @@ test('claude 어댑터: 조각이 계속 오면 표식도 계속 남는다(오�
     await handle.waitDone();
     const writing = handle.events(0).filter((e) => e.kind === 'text' && e.text === '[writing]').length;
     assert.ok(writing >= 4 && writing <= 8, `0.8초 동안 표식 ${writing}줄`);
+  } finally {
+    rm(s.root);
+  }
+});
+
+test('긴 출력 자르기: 조금 넘는 글은 그대로 둔다(줄인 표시가 줄인 양보다 길면 안 된다)', () => {
+  assert.equal(clipEnds('x'.repeat(4001)).length, 4001);
+  assert.equal(clipEnds('x'.repeat(4000)), 'x'.repeat(4000));
+  const cut = clipEnds(`${'a'.repeat(3000)}${'b'.repeat(3000)}`);
+  assert.ok(cut.length < 4100 && cut.startsWith('aaa') && cut.endsWith('bbb') && cut.includes('…[가운데 2000자 생략]…'));
+});
+
+test('claude 어댑터: 수행원이 대괄호로 시작해 쓴 글도 수행원의 글이다(최종 보고가 없을 때 그 글을 남긴다)', async () => {
+  const s = setup({ FAKE_DIE_RUNNING: '1', FAKE_FIRST_TEXT: '[1/3] 저장소 계층을 만들었습니다' });
+  try {
+    const result = await (await s.adapter.start(orderFor(s.repo, s.runDir))).waitDone();
+    assert.equal(result.finalMessage, '[1/3] 저장소 계층을 만들었습니다');
   } finally {
     rm(s.root);
   }

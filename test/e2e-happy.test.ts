@@ -6,6 +6,7 @@ import type { MockStep } from '../src/adapters/mock.js';
 import { main } from '../src/cli.js';
 import { UsageError } from '../src/orchestrator.js';
 import type { GateReport, WorkerOrder } from '../src/types.js';
+import { filesChangedSince, headCommit, repoSnapshot } from '../src/util/diff.js';
 import { START, fixturesRoot, fx, gitRepo, harness, rm, sh, tmpDir } from './helpers/tmp.js';
 
 const HAPPY = () => ({
@@ -105,6 +106,8 @@ test('모든 집사 호출에 주인 프로파일과 브리프가 인라인된�
     assert.ok(!toolOutput.includes('m2 시작') && !toolOutput.includes('검증:') && !toolOutput.includes('[tool]'), '수행원이 쓴 글도, 수행원이 넣은 명령 문구도 들어가지 않는다');
     // 수행원에게도 알린다: 보고에 적는 것이 아니라 실행한 기록이 증거다
     assert.match(h.adapter.starts[0]?.prompt ?? '', /문지기는 네가 쓴 글이 아니라 실제로 실행된 명령과 그 출력을 근거로 판정한다/);
+    // 문지기는 파일을 열어 볼 수 없다: 파일 내용으로 확인할 조건은 그 부분을 출력해 두라고 미리 알린다(안 그러면 반려 → 재작업 한 번이 든다)
+    assert.match(h.adapter.starts[0]?.prompt ?? '', /파일의 내용으로 확인할 완료 조건은 그 부분을 `cat`·`grep`으로 출력해 로그에 남긴다/);
   } finally {
     h.cleanup();
   }
@@ -156,6 +159,24 @@ test('실행 로그: 연달아 온 진행 표식은 쌓지 않는다(같은 표�
     assert.deepEqual(transcript.filter((line) => line.startsWith('[running]')), ['[running] Bash 90초째']);
   } finally {
     h.cleanup();
+  }
+});
+
+test('walter의 git 관찰은 인덱스를 고쳐 쓰지 않는다(수행원의 git add·commit과 index.lock을 다투지 않는다)', () => {
+  const root = tmpDir();
+  try {
+    const repo = gitRepo(root);
+    // 내용은 그대로 두고 파일 시각만 바꾼다: 선택 잠금을 잡는 git status는 이때 인덱스의 stat 정보를 고쳐 쓴다
+    const later = new Date(Date.now() + 120000);
+    fs.utimesSync(path.join(repo, 'README.md'), later, later);
+    const index = path.join(repo, '.git', 'index');
+    const old = new Date(Date.now() - 3600000);
+    fs.utimesSync(index, old, old);
+    assert.equal(repoSnapshot(repo).dirty, false);
+    assert.equal(filesChangedSince(repo, headCommit(repo)).length, 0);
+    assert.equal(Math.round(fs.statSync(index).mtimeMs), Math.round(old.getTime()), '관찰만 했는데 인덱스가 다시 쓰였다');
+  } finally {
+    rm(root);
   }
 });
 

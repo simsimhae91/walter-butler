@@ -10,6 +10,7 @@
 //   FAKE_STREAM_ALTERNATE=1 조각을 생각(thinking_delta)과 쓰기(text_delta)로 번갈아 낸다
 //   FAKE_STREAM_GAP_MS=N    조각 사이에 N ms씩 쉰다
 //   FAKE_DIE_RUNNING=1      도구 호출 도중(진행 신호만 낸 채) 최종 보고 없이 종료 코드 1로 죽는다
+//   FAKE_FIRST_TEXT=문구    수행원이 처음에 쓰는 글을 바꾼다
 //   FAKE_HELP_NO_PARTIAL=1  --help에서 --include-partial-messages를 뺀다(옛 CLI 흉내)
 //   FAKE_ORPHAN=<파일>  출력 파이프를 물려받은 손자 프로세스를 남기고(새 세션), 그 pid를 파일에 적는다
 //   FAKE_BUTLER_REPLY_FILE / FAKE_BUTLER_EXIT / FAKE_BUTLER_SLEEP_MS   --output-format json(집사 두뇌) 모드
@@ -62,7 +63,7 @@ if (env.FAKE_IGNORE_TERM) process.on('SIGTERM', () => {});
 
 const session = resume ?? 'sess-fake-001';
 emit({ type: 'system', subtype: 'init', session_id: session, cwd: process.cwd() });
-emit({ type: 'assistant', message: { content: [{ type: 'text', text: resume ? `이어서 진행: ${prompt}` : '작업을 시작합니다' }] }, session_id: session });
+emit({ type: 'assistant', message: { content: [{ type: 'text', text: resume ? `이어서 진행: ${prompt}` : env.FAKE_FIRST_TEXT ?? '작업을 시작합니다' }] }, session_id: session });
 
 if (env.FAKE_SZ) {
   mkdirSync('.sz', { recursive: true });

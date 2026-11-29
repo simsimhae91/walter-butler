@@ -37,7 +37,7 @@ export const clipText = clip;
  * 검증 명령의 요약(tests / pass / fail)은 출력의 끝에 있다. 앞만 남기면 문지기가 인용할 줄이 기록에서 사라진다.
  */
 export function clipEnds(text: string, max = 4000): string {
-  if (text.length <= max) return text;
+  if (text.length <= max + 64) return text;   // 줄인 표시가 줄인 양보다 길어지는 경우는 그대로 둔다
   const head = Math.floor(max / 4);
   return `${text.slice(0, head)}\n…[가운데 ${text.length - max}자 생략]…\n${text.slice(text.length - (max - head))}`;
 }
@@ -45,8 +45,8 @@ export function clipEnds(text: string, max = 4000): string {
 /** 내용 없이 "살아 있다"만 알리는 표식 줄: `[thinking]`, `[writing]`. */
 export const isMarker = (text: string): boolean => /^\[[a-z]+\]$/.test(text);
 
-/** walter가 붙인 표시로 시작하는 줄(`[result]`, `[running]`, `[hook]` …). 수행원이 직접 쓴 글이 아니다. */
-const isTagged = (text: string): boolean => /^\[[^\]\n]{1,24}\]/.test(text);
+/** walter가 붙인 표시로 시작하는 줄. 수행원이 직접 쓴 글이 아니다(수행원이 대괄호로 시작해 쓴 `[1/3] …` 같은 글은 수행원의 글이다). */
+const isTagged = (text: string): boolean => /^\[(thinking|writing|running|task|hook|rate-limit|result|stderr|walter|stream|\.sz(\/log)?)\]/.test(text);
 
 /**
  * 자식 프로세스 하나(STEER로 다시 띄우면 여러 구간)를 수행원 핸들로 감싼다.

@@ -103,7 +103,7 @@ test('코드 강제 검증: 문지기가 수행원이 쓴 글을 인용해 PASS�
       .map((event) => (event.payload as Extract<ButlerReport, { role: 'gate' }>).report as GateReport);
     assert.deepEqual(gates.map((g) => g.verdict), ['PASS', 'REJECT', 'PASS']);
     assert.deepEqual(gates[1]?.enforced, [
-      'c1: 인용한 문구가 도구 출력에 없음(수행원이 쓴 글이나 명령 이름은 증거가 아니다)', 'c2: 인용한 문구가 도구 출력에 없음(수행원이 쓴 글이나 명령 이름은 증거가 아니다)',
+      'c1: 인용한 문구가 도구 출력에 없고 수행원이 쓴 글에만 있음(수행원의 말은 증거가 아니다)', 'c2: 인용한 문구가 도구 출력에 없고 수행원이 쓴 글에만 있음(수행원의 말은 증거가 아니다)',
     ]);
     assert.match(h.adapter.starts[2]?.prompt ?? '', /확인 명령을 직접 실행하라/);
   } finally {
@@ -227,7 +227,7 @@ test('권한에 막힌 수행원: 코드 3으로 묻고, "막힌 채로 검증�
     // 첫 문지기 판정은 수행원의 글 "(참고: tests 2, pass 2, fail 0 …)"을 인용했다 → 엔진 반려 → 재작업 → 또 권한에 막힘
     assert.equal(again.code, 3);
     assert.equal(again.state.gateRejects, 1);
-    assert.equal(again.state.gate?.enforced?.[0], 'm1.d2: 인용한 문구가 도구 출력에 없음(수행원이 쓴 글이나 명령 이름은 증거가 아니다)');
+    assert.equal(again.state.gate?.enforced?.[0], 'm1.d2: 인용한 문구가 도구 출력에 없고 수행원이 쓴 글에만 있음(수행원의 말은 증거가 아니다)');
     const done = await h.orch.answer(again.state.pendingQuestion?.id ?? '', '2', null, { resume: true });
     assert.equal(done.code, 0);
     assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'work'], ['m1', 'rework'], ['m2', 'work']]);

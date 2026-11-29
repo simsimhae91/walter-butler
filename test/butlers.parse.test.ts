@@ -140,41 +140,63 @@ test('게이트 검증기: 인용이 실제 수행원 결과와 맞을 때만 PA
   assert.equal(citesWorkerResult('로그에 `tests 99, pass 99`가 있다', FACTS), false);
 });
 
-test('게이트 검증기: 따옴표로 인용한 문구는 도구가 낸 출력에 있어야 한다(수행원이 쓴 글·명령 이름·실행 id는 증거가 아니다)', () => {
+test('게이트 검증기: 수행원이 쓴 글에만 있는 인용은 증거가 아니다(바뀐 파일 이름을 곁들여도)', () => {
   const state = atLastGate();
   const ctx = ctxFor(state, 'milestone', { facts: FACTS });
   assert.equal(citesWorkerResult('도구 출력 `1. [ ] 우유`', FACTS), true);
   // 수행원의 완료 보고와 로그의 설명 글에만 있는 문구
   assert.equal(citesWorkerResult('수행원 보고: `모든 검증을 마쳤고 문제 없습니다`', FACTS), false);
   assert.equal(citesWorkerResult('수행원 보고 「모든 검증을 마쳤고 문제 없습니다」', FACTS), false);
-  assert.equal(citesWorkerResult('r0008-m2-work 실행에서 확인됨', FACTS), false);
-  // 명령을 실행했다는 것은 그 결과가 어땠는지를 말해 주지 않는다
-  assert.equal(citesWorkerResult('`node --test`를 실행함', FACTS), false);
-  // 인용이 기록에 없으면, 바뀐 파일 이름이 함께 적혀 있어도 통과시키지 않는다
-  assert.equal(citesWorkerResult('todo.mjs 구현됨. 수행원 보고 `모든 검증을 마쳤고 문제 없습니다`', FACTS), false);
-  assert.equal(citesWorkerResult('todo.mjs 구현됨. 출력 `tests 99, pass 99, fail 0`', FACTS), false, '어디에도 없는 인용');
+  assert.equal(citesWorkerResult('수행원 보고 『모든 검증을 마쳤고 문제 없습니다』', FACTS), false);
+  assert.equal(citesWorkerResult('todo.mjs 구현됨. 수행원 보고 `모든 검증을 마쳤고 문제 없습니다`', FACTS), false, '파일이 바뀐 것과 그 주장이 맞는 것은 다르다');
   // 수행원이 쓴 문장에 파일 이름이 들어 있다고 그 문장이 기록이 되지는 않는다
   const boasting: EvidenceFacts = { ...FACTS, finalMessage: 'todo.mjs 테스트 전부 통과했습니다' };
   assert.equal(citesWorkerResult('수행원: "todo.mjs 테스트 전부 통과했습니다"', boasting), false);
-  // 따옴표 안이 변경 파일(줄 번호 포함)이나 커밋 해시 그 자체면 기록이다
-  assert.equal(citesWorkerResult('`todo.mjs`에 분기가 있다', FACTS), true);
-  assert.equal(citesWorkerResult('`todo.mjs:12`에 분기가 있다', FACTS), true);
-  assert.equal(citesWorkerResult('커밋 `abc1234`', FACTS), true);
-  // walter의 표시(`[result]`)만 인용한 것은 인용이 아니다
+  // 아무것도 인용하지 않은 것, 실행 id만 적은 것, 명령 이름만 든 것, walter의 표시만 옮긴 것
+  assert.equal(citesWorkerResult('r0008-m2-work 실행에서 확인됨', FACTS), false);
+  assert.equal(citesWorkerResult('`node --test`를 실행함', FACTS), false, '명령을 실행했다는 것은 그 결과가 어땠는지를 말해 주지 않는다');
   assert.equal(citesWorkerResult('`[result]` 줄에 통과 표시가 있다', FACTS), false);
-  assert.equal(citesWorkerResult('`[result]` 줄 출력 `tests 2, pass 2, fail 0`', FACTS), true);
-  // 영어 문장의 어포스트로피가 백틱 인용을 삼키지 않는다
-  assert.equal(citesWorkerResult("the worker's output `tests 2, pass 2, fail 0` isn't faked", FACTS), true);
-  assert.equal(citesWorkerResult("list 출력에 '1. [ ] 우유'가 있다", FACTS), true);
+  assert.equal(citesWorkerResult('`tests 99, pass 99, fail 0`이 찍혔다', FACTS), false, '어디에도 없는 인용');
 
   const pass = fx<GateReport>('gate-pass-m2');
   const withC2 = (evidence: string) => enforceGate(gate.validate({ ...pass, checked: pass.checked.map((c) => (c.criterionId === 'c2' ? { ...c, evidence } : c)) }, ctx), ctx);
-  const claimed = withC2('수행원 보고 "모든 검증을 마쳤고 문제 없습니다"');
+  const claimed = withC2('todo.mjs: 수행원 보고 "모든 검증을 마쳤고 문제 없습니다"');
   assert.equal(claimed.verdict, 'REJECT');
-  assert.deepEqual(claimed.enforced, ['c2: 인용한 문구가 도구 출력에 없음(수행원이 쓴 글이나 명령 이름은 증거가 아니다)']);
+  assert.deepEqual(claimed.enforced, ['c2: 인용한 문구가 도구 출력에 없고 수행원이 쓴 글에만 있음(수행원의 말은 증거가 아니다)']);
   assert.match(claimed.reworkOrder ?? '', /확인 명령을 직접 실행하라/);
   assert.match(claimed.reworkOrder ?? '', /보고에 적은 글은 세지 않는다/);
-  assert.deepEqual(withC2('todo.mjs: `tests 99, pass 99, fail 0`').enforced, ['c2: 인용한 문구가 실행 기록 어디에도 없음']);
+  assert.deepEqual(withC2('`tests 99, pass 99, fail 0`').enforced, ['c2: 인용한 문구가 도구 출력에 없음']);
+});
+
+test('게이트 검증기: 정직한 증거를 막지 않는다(파일·커밋 표기, walter가 보여 준 diff 요약, 짧은 출력, 줄바꿈·마침표 차이)', () => {
+  const facts: EvidenceFacts = {
+    ...FACTS,
+    filesTouched: ['todo.mjs', 'README.md', 'src/orchestrator/effects.ts'],
+    toolOutput: `${FACTS.toolOutput}[result] OK\n[result] ℹ tests 2\nℹ pass 2\nℹ fail 0\n`,
+    diffStat: ' todo.mjs | 20 ++++\n README.md | 23 +++\n 2 files changed, 43 insertions(+)',
+  };
+  // 바뀐 파일을 들면서 식별자·기준 문구를 따옴표에 넣는 것은 흔한 쓰기다: 그 따옴표가 증거를 떨어뜨리지 않는다
+  assert.equal(citesWorkerResult('src/orchestrator/effects.ts에 `headline()` 추가', facts), true);
+  assert.equal(citesWorkerResult('README.md has a "Usage" section', facts), true);
+  assert.equal(citesWorkerResult('기준 "add 뒤 list에 표시"를 todo.mjs가 충족', facts), true);
+  assert.equal(citesWorkerResult('todo.mjs에 `add`, `rm` 분기 추가 — 출력 `ok`', facts), true, '짧은 따옴표끼리 짝이 어긋나지 않는다');
+  // walter가 문지기에게 보여 준 diff 요약도 walter의 기록이다
+  assert.equal(citesWorkerResult('`2 files changed, 43 insertions(+)`', facts), true);
+  // 따옴표 안의 파일·커밋 표기
+  for (const cited of ['`todo.mjs`', '`todo.mjs:12`', '`todo.mjs:12-40`', '`todo.mjs#L12-L20`', '`orchestrator/effects.ts`', '`/repo/.walter/worktrees/g/src/orchestrator/effects.ts`', '`abc1234`', '`abc1234 feat: todo cli`']) {
+    assert.equal(citesWorkerResult(`${cited}에서 확인`, facts), true, cited);
+  }
+  // 한 줄이 통째로 짧은 출력(`OK`)도 인용할 수 있다. 표시를 붙여 옮겨도 된다
+  assert.equal(citesWorkerResult('출력 `OK`', facts), true);
+  assert.equal(citesWorkerResult('`[result] OK`', facts), true);
+  assert.equal(citesWorkerResult('`[result] ℹ pass 2`', facts), true);
+  assert.equal(citesWorkerResult('출력 `KO`', facts), false);
+  // 출력 두 줄을 한 줄로 이어 쓰거나 끝에 마침표를 붙여도 같은 인용이다
+  assert.equal(citesWorkerResult('`ℹ tests 2 ℹ pass 2 ℹ fail 0`', facts), true);
+  assert.equal(citesWorkerResult('출력은 `tests 2, pass 2, fail 0.`', facts), true);
+  // 영어 문장의 어포스트로피가 백틱 인용을 삼키지 않고, 한국어 조사가 붙은 작은따옴표도 읽는다
+  assert.equal(citesWorkerResult("the worker's output `tests 2, pass 2, fail 0` isn't faked", facts), true);
+  assert.equal(citesWorkerResult("list 출력에 '1. [ ] 우유'가 있다", facts), true);
 });
 
 test('게이트 검증기: 증거가 비었거나 "없음"이거나 인용이 없으면 PASS를 강제 REJECT로 내린다', () => {

@@ -6,7 +6,9 @@ import { captureSync } from './proc.js';
 // 읽기 전용 git 조회만 둔다. 파괴적 명령(reset --hard, clean -fd, push --force, 브랜치 삭제)은 어디에도 없다.
 
 export function git(cwd: string, args: string[]): { ok: boolean; out: string; err: string } {
-  const res = captureSync('git', ['-C', cwd, ...args], { timeoutMs: 20000 });
+  // --no-optional-locks: 관찰(status)이 인덱스를 고쳐 쓰려고 index.lock을 잡지 않게 한다.
+  // 잡으면 같은 순간에 도는 수행원의 git add·commit이 "index.lock exists"로 실패할 수 있다(walter는 몇 초마다 status를 부른다)
+  const res = captureSync('git', ['--no-optional-locks', '-C', cwd, ...args], { timeoutMs: 20000 });
   return { ok: res.error === null && res.code === 0, out: res.stdout.trim(), err: (res.error ?? res.stderr).trim() };
 }
 
