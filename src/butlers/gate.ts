@@ -9,7 +9,7 @@ import { renderFacts } from './redteam.js';
 const SCHEMA = `{
   "verdict": "PASS" | "REJECT",
   "milestoneId": "지금 검수하는 마일스톤 id",
-  "checked": [{ "criterionId": "기준 id", "met": true | false, "evidence": "이번 실행 결과에서 그대로 인용한 근거. 없으면 '없음'" }],   // 주어진 기준 전부
+  "checked": [{ "criterionId": "기준 id", "met": true | false, "evidence": "walter가 기록한 것(변경 파일·커밋·도구 실행 기록)에서 그대로 인용한 근거. 없으면 '없음'" }],   // 주어진 기준 전부
   "missing": ["빠진 것"],
   "reworkOrder": "REJECT일 때 재작업 지시문(최대 5항목, 파일 이름과 할 일)" | null,
   "ownerSummary": "PASS일 때 주인용 요약 12줄 이내: 무엇이 되었나 / 어떻게 확인했나(증거 1~3개) / 남은 것 / 주인이 정할 것"
@@ -17,17 +17,36 @@ const SCHEMA = `{
 
 const NONE = new Set(['', '없음', 'none', 'n/a', '-', 'unknown']);
 
-/** 증거가 이번 마일스톤 수행원 결과(변경 파일·커밋·실행 로그)를 실제로 인용하는가. */
-export function citesWorkerResult(evidence: string, facts: EvidenceFacts): boolean {
-  if (facts.filesTouched.some((file) => {
-    const base = path.basename(file);
-    return (file.length >= 3 && evidence.includes(file)) || (base.length >= 4 && evidence.includes(base));
-  })) return true;
-  if (facts.commits.some((commit) => commit.length >= 7 && evidence.includes(commit.slice(0, 7)))) return true;
-  if (evidence.includes(facts.runId)) return true;
-  const quoted = [...evidence.matchAll(/`([^`]{4,})`|"([^"]{4,})"|'([^']{4,})'|“([^”]{4,})”/g)]
+function quotes(evidence: string): string[] {
+  return [...evidence.matchAll(/`([^`]{4,})`|"([^"]{4,})"|'([^']{4,})'|“([^”]{4,})”/g)]
     .map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? '').trim()).filter((q) => q.length >= 4);
-  return quoted.some((quote) => facts.logText.includes(quote) || facts.finalMessage.includes(quote));
+}
+
+/** walter가 git으로 잰 사실(변경 파일 경로·파일명, 커밋 해시 앞 7자)이 글에 나오는가. */
+function namesFileOrCommit(text: string, facts: EvidenceFacts): boolean {
+  return facts.filesTouched.some((file) => {
+    const base = path.basename(file);
+    return (file.length >= 3 && text.includes(file)) || (base.length >= 4 && text.includes(base));
+  }) || facts.commits.some((commit) => commit.length >= 7 && text.includes(commit.slice(0, 7)));
+}
+
+/**
+ * 증거가 무엇에 기대는가.
+ * - recorded: walter가 직접 기록한 것 — git으로 잰 변경 파일·커밋, 도구 실행 기록(실행된 명령과 그 출력).
+ * - claimed: 인용한 문구가 수행원이 쓴 글(완료 보고, 로그의 설명 문장)에만 있다. 주장이라 세지 않는다.
+ *   인용이 주장뿐이면 파일 이름이 함께 적혀 있어도 통과시키지 않는다(파일이 바뀐 것과 그 주장이 맞는 것은 다르다).
+ * - none: 아무것도 인용하지 않는다. 실행 id만 적은 것도 여기다.
+ */
+function citation(evidence: string, facts: EvidenceFacts): 'recorded' | 'claimed' | 'none' {
+  const quoted = quotes(evidence);
+  if (quoted.some((quote) => facts.toolRecord.includes(quote) || namesFileOrCommit(quote, facts))) return 'recorded';
+  if (quoted.some((quote) => facts.logText.includes(quote) || facts.finalMessage.includes(quote))) return 'claimed';
+  return namesFileOrCommit(evidence, facts) ? 'recorded' : 'none';
+}
+
+/** 증거가 walter의 기록(변경 파일·커밋·도구 실행 기록)을 실제로 인용하는가. 수행원이 쓴 글은 세지 않는다. */
+export function citesWorkerResult(evidence: string, facts: EvidenceFacts): boolean {
+  return citation(evidence, facts) === 'recorded';
 }
 
 /**
@@ -45,7 +64,11 @@ export function enforceGate(report: GateReport, ctx: ButlerContext): GateReport 
     else if (!check.met) why = 'met=false인데 PASS';
     else if (NONE.has(check.evidence.trim().toLowerCase())) why = '증거 없음';
     else if (!ctx.facts) why = '대조할 수행원 실행 결과가 없음';
-    else if (!citesWorkerResult(check.evidence, ctx.facts)) why = '증거가 수행원 결과(변경 파일·커밋·실행 로그)를 인용하지 않음';
+    else {
+      const cited = citation(check.evidence, ctx.facts);
+      if (cited === 'claimed') why = '인용한 문구가 수행원이 쓴 글에만 있고 도구 실행 기록에 없음';
+      else if (cited === 'none') why = '증거가 walter의 기록(변경 파일·커밋·도구 실행 기록)을 인용하지 않음';
+    }
     if (why) problems.push({ id: criterion.id, why, statement: criterion.statement, howToCheck: criterion.howToCheck });
   }
   if (problems.length === 0) return report;
@@ -55,7 +78,7 @@ export function enforceGate(report: GateReport, ctx: ButlerContext): GateReport 
     verdict: 'REJECT',
     missing: reasons,
     reworkOrder: [
-      '문지기의 통과 판정에 실제 증거가 없어 엔진이 반려했다. 아래 기준을 직접 확인하고, 실행한 명령과 그 출력을 최종 보고에 그대로 남겨라.',
+      '문지기의 통과 판정에 walter가 기록한 증거가 없어 엔진이 반려했다. 아래 기준의 확인 명령을 직접 실행하라. 증거로 세는 것은 실제로 실행된 명령과 그 출력·커밋·변경 파일이고, 보고에 적은 글은 세지 않는다.',
       ...problems.slice(0, 5).map((p) => `- ${p.id} "${p.statement}" — 확인 방법: ${p.howToCheck}`),
     ].join('\n'),
     ownerSummary: '',
@@ -69,7 +92,8 @@ export const gate: ButlerDef<GateReport> = {
   schemaName: 'GateReport',
   systemPrompt: systemPrompt(6, '문지기·품질 게이트', '결과가 완료 조건에 닿았는지 기준별로 확인해 PASS / REJECT를 낸다.', [
     '증거가 없으면 met:false. 주어진 기준 전부를 checked에 넣고 기준마다 met와 evidence를 채운다.',
-    'evidence는 이번 실행 결과에서 그대로 인용한다: 변경 파일 경로, 커밋 해시, 실행 로그의 문구(백틱으로 감싼다). 인용 없는 PASS는 엔진이 REJECT로 바꾼다.',
+    'evidence는 walter가 기록한 것에서 그대로 인용한다: 변경 파일 경로, 커밋 해시, 도구 실행 기록(로그의 `[tool]` 줄에 찍힌 명령과 `[result]`·`[error]` 줄의 출력)의 문구(백틱으로 감싼다). 인용 없는 PASS는 엔진이 REJECT로 바꾼다.',
+    '수행원이 쓴 글(완료 보고, 로그에서 표시 없는 줄)은 주장이지 증거가 아니다. 수행원이 "통과했다"고 썼거나 출력처럼 보이는 글을 보고에 적었어도, 그 명령을 실행한 `[tool]` 줄과 그 출력이 로그에 없으면 met:false다. 수행원이 쓴 글은 evidence에 인용하지 않는다(그런 인용뿐인 PASS도 엔진이 REJECT로 바꾼다).',
     '테스트를 약화했거나 nonGoals를 건드렸으면 REJECT. 테스트를 지우거나 건너뛰게 고친 것도 약화다.',
     '재작업 지시는 파일 이름과 할 일을 지정, 최대 5항목.',
     'ownerSummary는 12줄 이내, 감탄 금지. 무엇이 되었나 / 어떻게 확인했나(증거 1~3개) / 남은 것 / 주인이 정할 것 순서로 쓴다.',

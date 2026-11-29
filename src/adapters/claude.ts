@@ -59,8 +59,9 @@ export function parseClaudeLine(line: string, at: string): ParsedLine {
         events.push({ kind: 'tool', at, name: typeof block.name === 'string' ? block.name : 'tool', summary: toolSummary(block.input) });
       } else if (block.type === 'tool_result') {
         const text = clipText(blockText(block.content), 2000);
-        if (block.is_error === true) events.push({ kind: 'error', at, message: text || '도구 오류' });
-        else if (text.trim()) events.push({ kind: 'text', at, text: `[result] ${text}` });
+        // 도구가 낸 출력이다(0이 아닌 코드로 끝난 명령의 출력 포함). 수행원이 쓴 글과 구분해 둔다
+        if (block.is_error === true) events.push({ kind: 'error', at, message: text || '도구 오류', from: 'tool' });
+        else if (text.trim()) events.push({ kind: 'text', at, text: `[result] ${text}`, from: 'tool' });
       }
     }
     return events.length > 0 ? { events, ...(sessionId ? { sessionId } : {}) } : { events: [], ...(sessionId ? { sessionId } : {}) };

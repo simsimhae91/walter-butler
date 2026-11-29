@@ -23,7 +23,7 @@ export function parseCodexLine(line: string, at: string): ParsedLine {
       case 'session_configured': return { events: [{ kind: 'init', at, sessionId: text(msg.session_id) || null }], sessionId: text(msg.session_id) || null };
       case 'agent_message': return { events: [{ kind: 'text', at, text: clipText(text(msg.message)) }], finalMessage: text(msg.message) };
       case 'exec_command_begin': return { events: [{ kind: 'tool', at, name: 'exec', summary: clipText(command(msg.command), 300) }] };
-      case 'exec_command_end': return { events: [{ kind: 'text', at, text: `[result] exit ${String(msg.exit_code ?? '?')} ${clipText(text(msg.stdout) || text(msg.aggregated_output), 2000)}`.trim() }] };
+      case 'exec_command_end': return { events: [{ kind: 'text', at, text: `[result] exit ${String(msg.exit_code ?? '?')} ${clipText(text(msg.stdout) || text(msg.aggregated_output), 2000)}`.trim(), from: 'tool' }] };
       case 'error': return { events: [{ kind: 'error', at, message: clipText(text(msg.message) || line) }] };
       case 'task_complete': return text(msg.last_agent_message) ? { events: [], finalMessage: text(msg.last_agent_message) } : raw();
       default: return raw();
@@ -45,7 +45,7 @@ export function parseCodexLine(line: string, at: string): ParsedLine {
       }
       if (item.type === 'command_execution') {
         if (!completed) events.push({ kind: 'tool', at, name: 'exec', summary: clipText(command(item.command), 300) });
-        else events.push({ kind: 'text', at, text: `[result] exit ${String(item.exit_code ?? '?')} ${clipText(text(item.aggregated_output), 2000)}`.trim() });
+        else events.push({ kind: 'text', at, text: `[result] exit ${String(item.exit_code ?? '?')} ${clipText(text(item.aggregated_output), 2000)}`.trim(), from: 'tool' });
         return { events };
       }
       if (item.type === 'file_change' && completed) {

@@ -82,13 +82,13 @@ test('ABORT 뒤 재시도가 끝까지 가면 완주한다(중단 1회 = aborts 
       return [
         { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } },
         { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
-        { commit: 'feat: store' }, { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+        { commit: 'feat: store' }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
       ];
     }
     return [
       { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } },
-      { commit: 'feat: cli' }, { emit: '검증: node todo.mjs add 우유 && node todo.mjs list → 1. [ ] 우유' },
-      { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+      { commit: 'feat: cli' }, { run: { command: 'node todo.mjs add 우유 && node todo.mjs list', output: '추가: 1. 우유\n1. [ ] 우유' } },
+      { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
     ];
   };
   const h = harness(queues([fx('monitor-abort')]), { script });
@@ -134,13 +134,13 @@ test('위험 신호에 주인이 답하면: 그 답과 메모가 다음 관제�
         { sleepMs: 500 }, ...ticks,
         { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } },
         { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
-        { commit: 'feat: store' }, { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+        { commit: 'feat: store' }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
       ];
     }
     return [
       { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } },
-      { commit: 'feat: cli' }, { emit: '검증: node todo.mjs add 우유 && node todo.mjs list → 1. [ ] 우유' },
-      { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+      { commit: 'feat: cli' }, { run: { command: 'node todo.mjs add 우유 && node todo.mjs list', output: '추가: 1. 우유\n1. [ ] 우유' } },
+      { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
     ];
   };
   const h = harness(queues([fx('monitor-escalate'), fx('monitor-keep')]), { script });

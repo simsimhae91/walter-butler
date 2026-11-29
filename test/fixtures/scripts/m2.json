@@ -24,6 +24,18 @@
     "commit": "feat: todo cli ({{reason}} {{attempt}})"
   },
   {
+    "run": {
+      "command": "node todo.mjs add 우유 && node todo.mjs list",
+      "output": "추가: 1. 우유\n1. [ ] 우유"
+    }
+  },
+  {
+    "run": {
+      "command": "node --test",
+      "output": "tests 2, pass 2, fail 0"
+    }
+  },
+  {
     "emit": "검증: node todo.mjs add 우유 && node todo.mjs list → 1. [ ] 우유"
   },
   {

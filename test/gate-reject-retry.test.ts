@@ -60,13 +60,52 @@ test('코드 강제 검증: 문지기가 PASS라고 해도 증거가 "없음"이
       .filter((event): event is Extract<typeof event, { type: 'BUTLER_REPORTED' }> => event.type === 'BUTLER_REPORTED' && event.payload.role === 'gate')
       .map((event) => (event.payload as Extract<ButlerReport, { role: 'gate' }>).report as GateReport);
     assert.deepEqual(gates.map((g) => g.verdict), ['PASS', 'REJECT', 'PASS']);
-    assert.deepEqual(gates[1]?.enforced, ['c1: 증거 없음', 'c2: 증거가 수행원 결과(변경 파일·커밋·실행 로그)를 인용하지 않음']);
+    assert.deepEqual(gates[1]?.enforced, ['c1: 증거 없음', 'c2: 증거가 walter의 기록(변경 파일·커밋·도구 실행 기록)을 인용하지 않음']);
 
     const rework = h.adapter.starts[2]?.prompt ?? '';
-    assert.match(rework, /문지기의 통과 판정에 실제 증거가 없어 엔진이 반려했다/);
+    assert.match(rework, /문지기의 통과 판정에 walter가 기록한 증거가 없어 엔진이 반려했다/);
     assert.match(rework, /c1 "`node todo\.mjs add 우유` 뒤/);
     assert.ok(h.out.some((line) => line.includes('[엔진 강제]')));
     assert.match(fs.readFileSync(state.reportPath, 'utf8'), /반려: m2 — c1: 증거 없음; c2: .* \[엔진 강제\]/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('코드 강제 검증: 문지기가 수행원이 쓴 글을 인용해 PASS를 내면 엔진이 REJECT로 내린다(말은 증거가 아니다)', async () => {
+  // m2 첫 시도: 검증 명령을 실행하지 않고 "통과했다"고만 쓴다. 재작업: 실제로 실행한다
+  const script = (order: WorkerOrder): MockStep[] => {
+    if (order.milestoneId === 'm1') {
+      return [
+        { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } }, { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
+        { commit: 'feat: store' }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
+      ];
+    }
+    const files: MockStep[] = [
+      { write: { path: 'todo.mjs', content: `// cli ${order.attempt}\n` } }, { write: { path: 'README.md', content: '# todo\n' } }, { commit: `feat: cli ${order.attempt}` },
+    ];
+    return order.reason === 'work'
+      ? [...files, { emit: '검증: node todo.mjs list → 1. [ ] 우유 / node --test → tests 2, pass 2, fail 0. 모두 통과했습니다.' }, { exit: 0 }]
+      : [
+        ...files, { run: { command: 'node todo.mjs add 우유 && node todo.mjs list', output: '추가: 1. 우유\n1. [ ] 우유' } },
+        { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { emit: '검증 명령 두 개를 실행했습니다.' }, { exit: 0 },
+      ];
+  };
+  const h = harness(queues([fx('gate-pass-m1'), fx('gate-pass-m2'), fx('gate-pass-m2')]), { script });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0);
+    assert.equal(state.gateRejects, 1, '말만 있는 통과 1회가 반려로 집계된다');
+    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'work'], ['m2', 'work'], ['m2', 'rework']]);
+    const gates = h.events(state)
+      .map((line) => line.event)
+      .filter((event): event is Extract<typeof event, { type: 'BUTLER_REPORTED' }> => event.type === 'BUTLER_REPORTED' && event.payload.role === 'gate')
+      .map((event) => (event.payload as Extract<ButlerReport, { role: 'gate' }>).report as GateReport);
+    assert.deepEqual(gates.map((g) => g.verdict), ['PASS', 'REJECT', 'PASS']);
+    assert.deepEqual(gates[1]?.enforced, [
+      'c1: 인용한 문구가 수행원이 쓴 글에만 있고 도구 실행 기록에 없음', 'c2: 인용한 문구가 수행원이 쓴 글에만 있고 도구 실행 기록에 없음',
+    ]);
+    assert.match(h.adapter.starts[2]?.prompt ?? '', /확인 명령을 직접 실행하라/);
   } finally {
     h.cleanup();
   }
@@ -116,11 +155,11 @@ test('문지기는 마일스톤 전체를 본다: 중단된 첫 시도의 커밋
       return [{ write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } }, { commit: 'feat: store' }, { sleepMs: 600000 }];
     }
     if (order.milestoneId === 'm1') {
-      return [{ write: { path: 'test/store.test.mjs', content: '// tests\n' } }, { commit: 'test: store' }, { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 }];
+      return [{ write: { path: 'test/store.test.mjs', content: '// tests\n' } }, { commit: 'test: store' }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 }];
     }
     return [
       { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } }, { commit: 'feat: cli' },
-      { emit: '검증: node todo.mjs add 우유 && node todo.mjs list → 1. [ ] 우유' }, { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+      { run: { command: 'node todo.mjs add 우유 && node todo.mjs list', output: '추가: 1. 우유\n1. [ ] 우유' } }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
     ];
   };
   const h = harness({ ...queues([fx('gate-pass-m1'), fx('gate-pass-m2')], 2), monitor: [fx('monitor-abort')] }, { script });
@@ -167,11 +206,11 @@ test('권한에 막힌 수행원: 코드 3으로 묻고, "막힌 채로 검증�
     ? [
       { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } }, { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
       { deny: 'Bash: node --test' }, { deny: 'Bash: git commit -m "feat: store"' },
-      { emit: '검증과 커밋은 하지 못했습니다. (참고: tests 2, pass 2, fail 0 은 실행하지 못함)' }, { exit: 0 },
+      { emit: '검증과 커밋은 하지 못했습니다.' }, { exit: 0 },
     ]
     : [
       { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } }, { commit: 'feat: cli' },
-      { emit: '검증: node todo.mjs add 우유 && node todo.mjs list → 1. [ ] 우유' }, { emit: '검증: node --test → tests 2, pass 2, fail 0' }, { exit: 0 },
+      { run: { command: 'node todo.mjs add 우유 && node todo.mjs list', output: '추가: 1. 우유\n1. [ ] 우유' } }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
     ]);
   const h = harness(queues([fx('gate-pass-m1'), fx('gate-pass-m2')], 2), { script });
   try {

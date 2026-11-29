@@ -29,10 +29,11 @@ export interface EvidenceFacts {
   durationMs: number;
   commits: string[];
   filesTouched: string[];
-  finalMessage: string;
-  logText: string;          // 실행 로그 전문(대조용)
+  finalMessage: string;     // 수행원이 쓴 완료 보고(주장)
+  logText: string;          // 실행 로그 전문(수행원이 쓴 글이 섞여 있다)
+  toolRecord: string;       // walter가 기록한 도구 실행 기록: 실행된 명령과 그 출력(인용 대조용). 수행원이 쓴 글은 들어 있지 않다
   logTail: string;          // 프롬프트용으로 자른 꼬리
-  checks: string;           // 로그에서 검증·테스트로 보이는 줄
+  checks: string;           // 도구 실행 기록에서 검증·테스트로 보이는 줄
   diffStat: string;
 }
 

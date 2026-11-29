@@ -7,7 +7,8 @@ import { appendLine, ensureDir, readJson, writeJson } from '../util/fsx.js';
 import type { Clock } from '../util/time.js';
 
 export interface MockStep {
-  emit?: string;
+  emit?: string;                  // 수행원이 쓴 글
+  run?: { command: string; output: string };   // 명령 실행과 그 출력(도구가 낸 출력으로 기록된다)
   error?: string;
   deny?: string;                  // 권한에 막힌 도구 호출을 흉내 낸다
   write?: { path: string; content: string };
@@ -106,6 +107,10 @@ export class MockHandle implements WorkerHandle {
     if (step.emit !== undefined) {
       this.lastText = fill(step.emit, this.order);
       this.push({ kind: 'text', at, text: this.lastText });
+    }
+    if (step.run) {
+      this.push({ kind: 'tool', at, name: 'bash', summary: fill(step.run.command, this.order) });
+      this.push({ kind: 'text', at, text: `[result] ${fill(step.run.output, this.order)}`, from: 'tool' });
     }
     if (step.error !== undefined) this.push({ kind: 'error', at, message: fill(step.error, this.order) });
     if (step.deny !== undefined) {

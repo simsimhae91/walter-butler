@@ -180,9 +180,10 @@ export interface WorkerOrder {
 
 export type WorkerEvent =
   | { kind: 'init'; at: string; sessionId: string | null }
-  | { kind: 'text'; at: string; text: string }
+  // from: 'tool'은 수행원이 쓴 글이 아니라 도구(명령)가 낸 출력이라는 표시다. 문지기 검증기는 이것만 인용으로 센다
+  | { kind: 'text'; at: string; text: string; from?: 'tool' }
   | { kind: 'tool'; at: string; name: string; summary: string }
-  | { kind: 'error'; at: string; message: string }
+  | { kind: 'error'; at: string; message: string; from?: 'tool' }
   | { kind: 'progress'; at: string; commits: number; filesTouched: number; newLines?: number }
   | { kind: 'exit'; at: string; code: number | null; signal: string | null };
 

@@ -100,6 +100,15 @@ test('codex 파서: 오류 줄은 error 이벤트, task_complete는 최종 보�
   assert.deepEqual(parseCodexLine('평범한 줄', 't').events, [{ kind: 'text', at: 't', text: '평범한 줄' }]);
 });
 
+test('codex 파서: 명령이 낸 출력에는 출처 표시(from: tool)가 붙고, 에이전트가 쓴 글에는 붙지 않는다', () => {
+  const done = parseCodexLine(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'npm test', exit_code: 0, aggregated_output: 'ℹ fail 0' } }), 't');
+  assert.deepEqual(done.events, [{ kind: 'text', at: 't', text: '[result] exit 0 ℹ fail 0', from: 'tool' }]);
+  const old = parseCodexLine(JSON.stringify({ id: '1', msg: { type: 'exec_command_end', exit_code: 1, stdout: 'ℹ fail 1' } }), 't');
+  assert.deepEqual(old.events, [{ kind: 'text', at: 't', text: '[result] exit 1 ℹ fail 1', from: 'tool' }]);
+  const said = parseCodexLine(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '테스트가 통과했습니다' } }), 't');
+  assert.deepEqual(said.events, [{ kind: 'text', at: 't', text: '테스트가 통과했습니다' }]);
+});
+
 test('--backend codex: 설정의 집사 플래그가 claude용이어도 codex에는 codex의 플래그만 넘긴다', async () => {
   const root = tmpDir();
   try {

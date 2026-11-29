@@ -250,7 +250,21 @@ test('stream-json 파서: result의 is_error는 error 이벤트, 깨진 줄은 t
   assert.equal(failed.finalMessage, '권한이 없어 중단');
   assert.deepEqual(parseClaudeLine('{"type":"assist', 't').events, [{ kind: 'text', at: 't', text: '{"type":"assist' }]);
   const toolError = parseClaudeLine(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', is_error: true, content: [{ type: 'text', text: 'ENOENT' }] }] } }), 't');
-  assert.deepEqual(toolError.events, [{ kind: 'error', at: 't', message: 'ENOENT' }]);
+  assert.deepEqual(toolError.events, [{ kind: 'error', at: 't', message: 'ENOENT', from: 'tool' }]);
+});
+
+test('stream-json 파서: 도구가 낸 출력에는 출처 표시(from: tool)가 붙고, 수행원이 쓴 글에는 붙지 않는다', () => {
+  const line = (obj: unknown) => parseClaudeLine(JSON.stringify(obj), 't');
+  const said = line({ type: 'assistant', message: { content: [{ type: 'text', text: '모든 테스트가 통과했습니다' }] } });
+  assert.deepEqual(said.events, [{ kind: 'text', at: 't', text: '모든 테스트가 통과했습니다' }]);
+  const output = line({ type: 'user', message: { content: [{ type: 'tool_result', content: [{ type: 'text', text: 'ℹ fail 0' }] }] } });
+  assert.deepEqual(output.events, [{ kind: 'text', at: 't', text: '[result] ℹ fail 0', from: 'tool' }]);
+  // 0이 아닌 코드로 끝난 명령의 출력(실패한 테스트 등)도 도구가 낸 출력이다
+  const failedCommand = line({ type: 'user', message: { content: [{ type: 'tool_result', is_error: true, content: [{ type: 'text', text: 'ℹ fail 1' }] }] } });
+  assert.deepEqual(failedCommand.events, [{ kind: 'error', at: 't', message: 'ℹ fail 1', from: 'tool' }]);
+  // 수행원의 최종 보고는 수행원이 쓴 글이다: 출력을 옮겨 적었어도 도구 출력이 아니다
+  assert.deepEqual(line({ type: 'result', is_error: false, result: 'ℹ fail 0' }).events, [{ kind: 'text', at: 't', text: 'ℹ fail 0' }]);
+  assert.deepEqual(line({ type: 'result', is_error: true, result: '중단' }).events, [{ kind: 'error', at: 't', message: '중단' }]);
 });
 
 test('CLI 집사 러너: claude -p --output-format json의 result를 꺼내 계약 검증까지 통과한다', async () => {

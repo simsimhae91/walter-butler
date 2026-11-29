@@ -18,6 +18,12 @@
     "commit": "feat: todo store with tests"
   },
   {
+    "run": {
+      "command": "node --test",
+      "output": "tests 2, pass 2, fail 0"
+    }
+  },
+  {
     "emit": "검증: node --test → tests 2, pass 2, fail 0"
   },
   {

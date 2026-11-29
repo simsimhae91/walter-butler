@@ -77,7 +77,8 @@ export function composeOrder(state: GoalState, milestone: Milestone, reason: Wor
       '- 테스트를 지우거나 건너뛰게 고쳐서 통과시키지 않는다.',
       '- 변경은 작업 폴더에서 커밋으로 남긴다.',
       `- ${milestone.maxMinutes}분 안에 끝내지 못하면 멈추고, 어디까지 했고 무엇이 막혔는지 보고한다.`,
-      '- 끝나면 최종 보고에 "무엇을 했나 / 실행한 검증 명령과 그 출력 / 남은 것"을 적는다. 문지기는 이 출력을 근거로 판정한다.',
+      '- 완료 조건의 검증 명령은 직접 실행한다. 문지기는 네가 쓴 글이 아니라 실제로 실행된 명령과 그 출력을 근거로 판정한다(실행하지 않고 보고에만 적은 결과는 인정되지 않는다).',
+      '- 끝나면 최종 보고에 "무엇을 했나 / 실행한 검증 명령 / 남은 것"을 적는다.',
     ].join('\n'),
     [
       `참고 파일: 브리프 ${store.goalFile(state.goalId, 'brief.md')} · 계획 ${store.goalFile(state.goalId, 'plan.md')}`,
@@ -107,6 +108,7 @@ export class Effects {
   private probes: WorkerStatus[] | null = null;
   private cursor = 0;
   private lines: string[] = [];
+  private record: string[] = [];    // 도구 실행 기록: 실행된 명령과 그 출력(수행원이 쓴 글은 뺀다). 문지기 검증기가 인용을 여기에 대조한다
   private commits = 0;
   private files = 0;
   private monitorMark = 0;
@@ -269,6 +271,7 @@ export class Effects {
       this.handle = await adapter.start(order);
       this.cursor = 0;
       this.lines = [];
+      this.record = [];
       this.commits = 0;
       this.files = 0;
       this.monitorMark = 0;
@@ -315,6 +318,7 @@ export class Effects {
       } else {
         newLines += 1;
         const line = renderWorkerEvent(event);
+        if (event.kind === 'tool' || ((event.kind === 'text' || event.kind === 'error') && event.from === 'tool')) this.record.push(line);
         // 생각 중 신호는 진전으로는 세되, 로그에는 연달아 쌓지 않는다
         if (!(line === '[thinking]' && this.lines.at(-1) === line)) this.lines.push(line);
       }
@@ -335,8 +339,11 @@ export class Effects {
     return { newCommits, filesTouched: files, newLines, errorSignature: repeat.signature, errorRepeats: repeat.repeats };
   }
 
+  /** 실행 로그 전문(transcript.log)과, 그중 도구 실행 기록(명령과 출력)만 모은 것(tool-record.log)을 남긴다. */
   saveTranscript(goalId: string, runId: string): void {
-    atomicWrite(path.join(this.deps.store.runDir(goalId, runId), 'transcript.log'), `${maskSecrets(this.lines.join('\n'))}\n`);
+    const runDir = this.deps.store.runDir(goalId, runId);
+    atomicWrite(path.join(runDir, 'transcript.log'), `${maskSecrets(this.lines.join('\n'))}\n`);
+    atomicWrite(path.join(runDir, 'tool-record.log'), `${maskSecrets(this.record.join('\n'))}\n`);
   }
 
   private observation(state: GoalState): RunObservation {
@@ -375,7 +382,10 @@ export class Effects {
     const logText = transcript.length > 512 * 1024 ? transcript.slice(-512 * 1024) : transcript;
     const isGit = isRepoRoot(state.workdir);
     const base = isGit ? this.milestoneBase(state.goalId, runId, state.lastRun?.milestoneId ?? '') : null;
-    const checks = logText.split('\n').filter((line) => CHECK_LIKE.test(line)).slice(-40).join('\n');
+    // 수행원이 쓴 글("테스트가 통과했습니다")이 검증 결과처럼 보이지 않게, 도구 실행 기록에서만 뽑는다
+    const record = readText(path.join(runDir, 'tool-record.log')) ?? '';
+    const toolRecord = record.length > 512 * 1024 ? record.slice(-512 * 1024) : record;
+    const checks = toolRecord.split('\n').filter((line) => CHECK_LIKE.test(line)).slice(-40).join('\n');
     const commits = isGit ? commitsSince(state.workdir, base) : result.commits;
     const files = isGit ? [...new Set([...filesChangedSince(state.workdir, base), ...result.filesTouched])].sort() : result.filesTouched;
     return {
@@ -383,6 +393,7 @@ export class Effects {
       commits, filesTouched: files,
       finalMessage: maskSecrets(result.finalMessage),
       logText,
+      toolRecord,
       logTail: tailClip(logText),
       checks: tailClip(checks, 40),
       diffStat: isGit ? tailClip(diffStat(state.workdir, base), 60) : '',
