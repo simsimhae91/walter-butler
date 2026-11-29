@@ -7,6 +7,9 @@
 //   FAKE_SZ=1           .sz/log 3줄과 .sz/contract.json을 쓴다
 //   FAKE_EXIT=N         종료 코드
 //   FAKE_STREAM=N       --include-partial-messages를 받았을 때 생성 중 조각(stream_event) 줄을 N개 쏟아 낸다
+//   FAKE_STREAM_ALTERNATE=1 조각을 생각(thinking_delta)과 쓰기(text_delta)로 번갈아 낸다
+//   FAKE_STREAM_GAP_MS=N    조각 사이에 N ms씩 쉰다
+//   FAKE_DIE_RUNNING=1      도구 호출 도중(진행 신호만 낸 채) 최종 보고 없이 종료 코드 1로 죽는다
 //   FAKE_HELP_NO_PARTIAL=1  --help에서 --include-partial-messages를 뺀다(옛 CLI 흉내)
 //   FAKE_ORPHAN=<파일>  출력 파이프를 물려받은 손자 프로세스를 남기고(새 세션), 그 pid를 파일에 적는다
 //   FAKE_BUTLER_REPLY_FILE / FAKE_BUTLER_EXIT / FAKE_BUTLER_SLEEP_MS   --output-format json(집사 두뇌) 모드
@@ -70,7 +73,9 @@ if (env.FAKE_SZ) {
 if (env.FAKE_STREAM && argv.includes('--include-partial-messages')) {
   emit({ type: 'stream_event', event: { type: 'message_start', message: { id: 'msg_fake' } }, session_id: session });
   for (let i = 0; i < Number(env.FAKE_STREAM); i++) {
-    emit({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: `조각 ${i}` } }, session_id: session });
+    const delta = env.FAKE_STREAM_ALTERNATE && i % 2 === 0 ? { type: 'thinking_delta', thinking: `생각 ${i}` } : { type: 'input_json_delta', partial_json: `조각 ${i}` };
+    emit({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta }, session_id: session });
+    if (env.FAKE_STREAM_GAP_MS) await sleep(Number(env.FAKE_STREAM_GAP_MS));
   }
   emit({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, session_id: session });
 }
@@ -82,6 +87,11 @@ if (env.FAKE_COMMIT) {
   execFileSync('git', ['-c', 'user.name=fake', '-c', 'user.email=fake@walter.local', 'commit', '-q', '-m', 'feat: fake work']);
 }
 emit({ type: 'user', message: { content: [{ type: 'tool_result', content: 'tests 2, pass 2, fail 0' }] } });
+if (env.FAKE_DIE_RUNNING) {
+  emit({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'npm run build' } }] }, session_id: session });
+  emit({ type: 'tool_progress', tool_use_id: 'toolu_fake-heartbeat-0', tool_name: 'Bash', elapsed_time_seconds: 30, heartbeat: true, session_id: session });
+  process.exit(1);
+}
 emit({ type: 'mystery', payload: 42 });
 if (env.FAKE_ORPHAN) {
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });

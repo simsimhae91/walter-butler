@@ -9,7 +9,7 @@ import { renderFacts } from './redteam.js';
 const SCHEMA = `{
   "verdict": "PASS" | "REJECT",
   "milestoneId": "지금 검수하는 마일스톤 id",
-  "checked": [{ "criterionId": "기준 id", "met": true | false, "evidence": "walter가 기록한 것(변경 파일·커밋·도구 실행 기록)에서 그대로 인용한 근거. 없으면 '없음'" }],   // 주어진 기준 전부
+  "checked": [{ "criterionId": "기준 id", "met": true | false, "evidence": "walter가 기록한 것(변경 파일·커밋·도구 출력)에서 그대로 인용한 근거. 없으면 '없음'" }],   // 주어진 기준 전부
   "missing": ["빠진 것"],
   "reworkOrder": "REJECT일 때 재작업 지시문(최대 5항목, 파일 이름과 할 일)" | null,
   "ownerSummary": "PASS일 때 주인용 요약 12줄 이내: 무엇이 되었나 / 어떻게 확인했나(증거 1~3개) / 남은 것 / 주인이 정할 것"
@@ -17,9 +17,17 @@ const SCHEMA = `{
 
 const NONE = new Set(['', '없음', 'none', 'n/a', '-', 'unknown']);
 
+/** 따옴표로 감싼 4자 이상 문구. 종류별로 따로 찾는다(영어 문장의 어포스트로피가 백틱 인용을 삼키지 않게). */
+const QUOTE_PATTERNS = [
+  /`([^`]{4,})`/g, /"([^"]{4,})"/g, /“([^”]{4,})”/g, /‘([^’]{4,})’/g, /「([^」]{4,})」/g,
+  /(?<![\p{L}\p{N}])'([^'\n]{4,})'/gu,   // 여는 쪽만 본다: 한국어는 닫는 따옴표 뒤에 조사가 바로 붙는다('우유'가)
+];
+/** walter가 로그에 붙이는 표시만 옮긴 것(`[result]`, `[tool] Bash:`)은 인용이 아니다. */
+const TAG_ONLY = /^\[(tool|result|error)\](\s+[\w.-]+:?)?$/i;
+
 function quotes(evidence: string): string[] {
-  return [...evidence.matchAll(/`([^`]{4,})`|"([^"]{4,})"|'([^']{4,})'|“([^”]{4,})”/g)]
-    .map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? '').trim()).filter((q) => q.length >= 4);
+  const found = QUOTE_PATTERNS.flatMap((pattern) => [...evidence.matchAll(pattern)].map((m) => (m[1] ?? '').trim()));
+  return [...new Set(found)].filter((quote) => quote.length >= 4 && !TAG_ONLY.test(quote));
 }
 
 /** walter가 git으로 잰 사실(변경 파일 경로·파일명, 커밋 해시 앞 7자)이 글에 나오는가. */
@@ -30,21 +38,31 @@ function namesFileOrCommit(text: string, facts: EvidenceFacts): boolean {
   }) || facts.commits.some((commit) => commit.length >= 7 && text.includes(commit.slice(0, 7)));
 }
 
-/**
- * 증거가 무엇에 기대는가.
- * - recorded: walter가 직접 기록한 것 — git으로 잰 변경 파일·커밋, 도구 실행 기록(실행된 명령과 그 출력).
- * - claimed: 인용한 문구가 수행원이 쓴 글(완료 보고, 로그의 설명 문장)에만 있다. 주장이라 세지 않는다.
- *   인용이 주장뿐이면 파일 이름이 함께 적혀 있어도 통과시키지 않는다(파일이 바뀐 것과 그 주장이 맞는 것은 다르다).
- * - none: 아무것도 인용하지 않는다. 실행 id만 적은 것도 여기다.
- */
-function citation(evidence: string, facts: EvidenceFacts): 'recorded' | 'claimed' | 'none' {
-  const quoted = quotes(evidence);
-  if (quoted.some((quote) => facts.toolRecord.includes(quote) || namesFileOrCommit(quote, facts))) return 'recorded';
-  if (quoted.some((quote) => facts.logText.includes(quote) || facts.finalMessage.includes(quote))) return 'claimed';
-  return namesFileOrCommit(evidence, facts) ? 'recorded' : 'none';
+/** 따옴표 안이 변경 파일(줄 번호가 붙어도 된다)이나 커밋 해시 그 자체인가. 그것이 들어 있는 문장은 해당하지 않는다. */
+function isFileOrCommit(quote: string, facts: EvidenceFacts): boolean {
+  const name = quote.replace(/^\.\//, '').replace(/(:\d+){1,2}$|#L\d+$/, '');
+  if (facts.filesTouched.some((file) => name === file || (name.length >= 4 && name === path.basename(file)))) return true;
+  return /^[0-9a-f]{7,40}$/i.test(quote) && facts.commits.some((commit) => commit.startsWith(quote.toLowerCase()));
 }
 
-/** 증거가 walter의 기록(변경 파일·커밋·도구 실행 기록)을 실제로 인용하는가. 수행원이 쓴 글은 세지 않는다. */
+/**
+ * 증거가 무엇에 기대는가.
+ * - recorded: walter가 직접 기록한 것 — 도구가 낸 출력, git으로 잰 변경 파일·커밋.
+ * - claimed: 따옴표로 인용했는데 그 문구가 도구 출력에는 없고 수행원이 쓴 글(완료 보고, 로그의 설명 문장)이나 명령 줄에만 있다.
+ *   말은 주장이고, 명령을 실행했다는 것은 그 결과가 어땠는지를 말해 주지 않는다.
+ * - unfounded: 인용한 문구가 실행 기록 어디에도 없다.
+ * - none: 아무것도 인용하지 않는다. 실행 id만 적은 것도 여기다.
+ * 따옴표 인용이 있으면 그 인용으로 판정한다: 기록에 없는 인용은 바뀐 파일 이름을 곁들여도 통과시키지 않는다
+ * (파일이 바뀐 것과 그 주장이 맞는 것은 다르다). 인용이 없을 때만 파일·커밋을 든 것을 받는다.
+ */
+function citation(evidence: string, facts: EvidenceFacts): 'recorded' | 'claimed' | 'unfounded' | 'none' {
+  const quoted = quotes(evidence);
+  if (quoted.length === 0) return namesFileOrCommit(evidence, facts) ? 'recorded' : 'none';
+  if (quoted.some((quote) => facts.toolOutput.includes(quote) || isFileOrCommit(quote, facts))) return 'recorded';
+  return quoted.some((quote) => facts.logText.includes(quote) || facts.finalMessage.includes(quote)) ? 'claimed' : 'unfounded';
+}
+
+/** 증거가 walter의 기록(변경 파일·커밋·도구 출력)을 실제로 인용하는가. 수행원이 쓴 글은 세지 않는다. */
 export function citesWorkerResult(evidence: string, facts: EvidenceFacts): boolean {
   return citation(evidence, facts) === 'recorded';
 }
@@ -66,8 +84,9 @@ export function enforceGate(report: GateReport, ctx: ButlerContext): GateReport 
     else if (!ctx.facts) why = '대조할 수행원 실행 결과가 없음';
     else {
       const cited = citation(check.evidence, ctx.facts);
-      if (cited === 'claimed') why = '인용한 문구가 수행원이 쓴 글에만 있고 도구 실행 기록에 없음';
-      else if (cited === 'none') why = '증거가 walter의 기록(변경 파일·커밋·도구 실행 기록)을 인용하지 않음';
+      if (cited === 'claimed') why = '인용한 문구가 도구 출력에 없음(수행원이 쓴 글이나 명령 이름은 증거가 아니다)';
+      else if (cited === 'unfounded') why = '인용한 문구가 실행 기록 어디에도 없음';
+      else if (cited === 'none') why = '증거가 walter의 기록(변경 파일·커밋·도구 출력)을 인용하지 않음';
     }
     if (why) problems.push({ id: criterion.id, why, statement: criterion.statement, howToCheck: criterion.howToCheck });
   }
@@ -78,7 +97,7 @@ export function enforceGate(report: GateReport, ctx: ButlerContext): GateReport 
     verdict: 'REJECT',
     missing: reasons,
     reworkOrder: [
-      '문지기의 통과 판정에 walter가 기록한 증거가 없어 엔진이 반려했다. 아래 기준의 확인 명령을 직접 실행하라. 증거로 세는 것은 실제로 실행된 명령과 그 출력·커밋·변경 파일이고, 보고에 적은 글은 세지 않는다.',
+      '문지기의 통과 판정에 walter가 기록한 증거가 없어 엔진이 반려했다. 아래 기준의 확인 명령을 직접 실행하라. 증거로 세는 것은 실제로 실행된 명령이 낸 출력·커밋·변경 파일이고, 보고에 적은 글은 세지 않는다.',
       ...problems.slice(0, 5).map((p) => `- ${p.id} "${p.statement}" — 확인 방법: ${p.howToCheck}`),
     ].join('\n'),
     ownerSummary: '',
@@ -92,8 +111,8 @@ export const gate: ButlerDef<GateReport> = {
   schemaName: 'GateReport',
   systemPrompt: systemPrompt(6, '문지기·품질 게이트', '결과가 완료 조건에 닿았는지 기준별로 확인해 PASS / REJECT를 낸다.', [
     '증거가 없으면 met:false. 주어진 기준 전부를 checked에 넣고 기준마다 met와 evidence를 채운다.',
-    'evidence는 walter가 기록한 것에서 그대로 인용한다: 변경 파일 경로, 커밋 해시, 도구 실행 기록(로그의 `[tool]` 줄에 찍힌 명령과 `[result]`·`[error]` 줄의 출력)의 문구(백틱으로 감싼다). 인용 없는 PASS는 엔진이 REJECT로 바꾼다.',
-    '수행원이 쓴 글(완료 보고, 로그에서 표시 없는 줄)은 주장이지 증거가 아니다. 수행원이 "통과했다"고 썼거나 출력처럼 보이는 글을 보고에 적었어도, 그 명령을 실행한 `[tool]` 줄과 그 출력이 로그에 없으면 met:false다. 수행원이 쓴 글은 evidence에 인용하지 않는다(그런 인용뿐인 PASS도 엔진이 REJECT로 바꾼다).',
+    'evidence는 walter가 기록한 것에서 그대로 인용한다: 변경 파일 경로, 커밋 해시, 도구 출력(로그의 `[result]`·`[error]` 줄)의 문구. 문구는 백틱으로 감싸고 글자 그대로 옮긴다(고쳐 쓰거나 줄이지 않는다). 인용 없는 PASS는 엔진이 REJECT로 바꾼다.',
+    '수행원이 쓴 글(완료 보고, 로그에서 표시 없는 줄)은 주장이지 증거가 아니다. 수행원이 "통과했다"고 썼거나 출력처럼 보이는 글을 보고에 적었어도, 그 명령을 실행한 `[tool]` 줄과 그 출력이 로그에 없으면 met:false다. 수행원이 쓴 글과 명령 이름만으로는 증거가 되지 않는다: 백틱 인용이 도구 출력에 하나도 없는 PASS는 엔진이 REJECT로 바꾼다.',
     '테스트를 약화했거나 nonGoals를 건드렸으면 REJECT. 테스트를 지우거나 건너뛰게 고친 것도 약화다.',
     '재작업 지시는 파일 이름과 할 일을 지정, 최대 5항목.',
     'ownerSummary는 12줄 이내, 감탄 금지. 무엇이 되었나 / 어떻게 확인했나(증거 1~3개) / 남은 것 / 주인이 정할 것 순서로 쓴다.',

@@ -24,7 +24,7 @@ const FACTS: EvidenceFacts = {
   commits: ['abc1234def5678900000'], filesTouched: ['todo.mjs', 'README.md', 'NOTES.md'],
   finalMessage: '무엇을 했나: CLI를 만들었습니다. 모든 검증을 마쳤고 문제 없습니다.',
   logText: 'm2 시작\n[tool] bash: node todo.mjs add 우유 && node todo.mjs list\n[result] 추가: 1. 우유\n1. [ ] 우유\n[tool] bash: node --test\n[result] tests 2, pass 2, fail 0\n무엇을 했나: CLI를 만들었습니다. 모든 검증을 마쳤고 문제 없습니다.\n',
-  toolRecord: '[tool] bash: node todo.mjs add 우유 && node todo.mjs list\n[result] 추가: 1. 우유\n1. [ ] 우유\n[tool] bash: node --test\n[result] tests 2, pass 2, fail 0\n',
+  toolOutput: '[result] 추가: 1. 우유\n1. [ ] 우유\n[result] tests 2, pass 2, fail 0\n',
   logTail: '', checks: '', diffStat: '',
 };
 
@@ -140,25 +140,41 @@ test('게이트 검증기: 인용이 실제 수행원 결과와 맞을 때만 PA
   assert.equal(citesWorkerResult('로그에 `tests 99, pass 99`가 있다', FACTS), false);
 });
 
-test('게이트 검증기: 수행원이 쓴 글과 실행 id는 인용으로 세지 않는다(walter가 기록한 도구 실행 기록·커밋·변경 파일만 센다)', () => {
+test('게이트 검증기: 따옴표로 인용한 문구는 도구가 낸 출력에 있어야 한다(수행원이 쓴 글·명령 이름·실행 id는 증거가 아니다)', () => {
   const state = atLastGate();
   const ctx = ctxFor(state, 'milestone', { facts: FACTS });
+  assert.equal(citesWorkerResult('도구 출력 `1. [ ] 우유`', FACTS), true);
   // 수행원의 완료 보고와 로그의 설명 글에만 있는 문구
   assert.equal(citesWorkerResult('수행원 보고: `모든 검증을 마쳤고 문제 없습니다`', FACTS), false);
+  assert.equal(citesWorkerResult('수행원 보고 「모든 검증을 마쳤고 문제 없습니다」', FACTS), false);
   assert.equal(citesWorkerResult('r0008-m2-work 실행에서 확인됨', FACTS), false);
-  assert.equal(citesWorkerResult('도구 출력 `1. [ ] 우유`', FACTS), true);
-  assert.equal(citesWorkerResult('`node --test`를 실행함', FACTS), true, '실행된 명령은 walter가 기록한 사실이다');
-  // 인용이 수행원의 말뿐이면, 바뀐 파일 이름이 함께 적혀 있어도 통과시키지 않는다
+  // 명령을 실행했다는 것은 그 결과가 어땠는지를 말해 주지 않는다
+  assert.equal(citesWorkerResult('`node --test`를 실행함', FACTS), false);
+  // 인용이 기록에 없으면, 바뀐 파일 이름이 함께 적혀 있어도 통과시키지 않는다
   assert.equal(citesWorkerResult('todo.mjs 구현됨. 수행원 보고 `모든 검증을 마쳤고 문제 없습니다`', FACTS), false);
-  assert.equal(citesWorkerResult('`todo.mjs`에 분기가 있다', FACTS), true, '따옴표 안의 변경 파일 이름은 기록이다');
+  assert.equal(citesWorkerResult('todo.mjs 구현됨. 출력 `tests 99, pass 99, fail 0`', FACTS), false, '어디에도 없는 인용');
+  // 수행원이 쓴 문장에 파일 이름이 들어 있다고 그 문장이 기록이 되지는 않는다
+  const boasting: EvidenceFacts = { ...FACTS, finalMessage: 'todo.mjs 테스트 전부 통과했습니다' };
+  assert.equal(citesWorkerResult('수행원: "todo.mjs 테스트 전부 통과했습니다"', boasting), false);
+  // 따옴표 안이 변경 파일(줄 번호 포함)이나 커밋 해시 그 자체면 기록이다
+  assert.equal(citesWorkerResult('`todo.mjs`에 분기가 있다', FACTS), true);
+  assert.equal(citesWorkerResult('`todo.mjs:12`에 분기가 있다', FACTS), true);
+  assert.equal(citesWorkerResult('커밋 `abc1234`', FACTS), true);
+  // walter의 표시(`[result]`)만 인용한 것은 인용이 아니다
+  assert.equal(citesWorkerResult('`[result]` 줄에 통과 표시가 있다', FACTS), false);
+  assert.equal(citesWorkerResult('`[result]` 줄 출력 `tests 2, pass 2, fail 0`', FACTS), true);
+  // 영어 문장의 어포스트로피가 백틱 인용을 삼키지 않는다
+  assert.equal(citesWorkerResult("the worker's output `tests 2, pass 2, fail 0` isn't faked", FACTS), true);
+  assert.equal(citesWorkerResult("list 출력에 '1. [ ] 우유'가 있다", FACTS), true);
 
   const pass = fx<GateReport>('gate-pass-m2');
-  const claimed = pass.checked.map((c) => (c.criterionId === 'c2' ? { ...c, evidence: '수행원 보고 "모든 검증을 마쳤고 문제 없습니다"' } : c));
-  const forced = enforceGate(gate.validate({ ...pass, checked: claimed }, ctx), ctx);
-  assert.equal(forced.verdict, 'REJECT');
-  assert.deepEqual(forced.enforced, ['c2: 인용한 문구가 수행원이 쓴 글에만 있고 도구 실행 기록에 없음']);
-  assert.match(forced.reworkOrder ?? '', /확인 명령을 직접 실행하라/);
-  assert.match(forced.reworkOrder ?? '', /보고에 적은 글은 세지 않는다/);
+  const withC2 = (evidence: string) => enforceGate(gate.validate({ ...pass, checked: pass.checked.map((c) => (c.criterionId === 'c2' ? { ...c, evidence } : c)) }, ctx), ctx);
+  const claimed = withC2('수행원 보고 "모든 검증을 마쳤고 문제 없습니다"');
+  assert.equal(claimed.verdict, 'REJECT');
+  assert.deepEqual(claimed.enforced, ['c2: 인용한 문구가 도구 출력에 없음(수행원이 쓴 글이나 명령 이름은 증거가 아니다)']);
+  assert.match(claimed.reworkOrder ?? '', /확인 명령을 직접 실행하라/);
+  assert.match(claimed.reworkOrder ?? '', /보고에 적은 글은 세지 않는다/);
+  assert.deepEqual(withC2('todo.mjs: `tests 99, pass 99, fail 0`').enforced, ['c2: 인용한 문구가 실행 기록 어디에도 없음']);
 });
 
 test('게이트 검증기: 증거가 비었거나 "없음"이거나 인용이 없으면 PASS를 강제 REJECT로 내린다', () => {
@@ -166,7 +182,7 @@ test('게이트 검증기: 증거가 비었거나 "없음"이거나 인용이 �
   const ctx = ctxFor(state, 'milestone', { facts: FACTS });
   const forced = enforceGate(gate.validate(fx('gate-pass-m2-no-evidence'), ctx), ctx);
   assert.equal(forced.verdict, 'REJECT');
-  assert.deepEqual(forced.enforced, ['c1: 증거 없음', 'c2: 증거가 walter의 기록(변경 파일·커밋·도구 실행 기록)을 인용하지 않음']);
+  assert.deepEqual(forced.enforced, ['c1: 증거 없음', 'c2: 증거가 walter의 기록(변경 파일·커밋·도구 출력)을 인용하지 않음']);
   assert.match(forced.reworkOrder ?? '', /c1/);
   assert.equal(forced.ownerSummary, '');
 

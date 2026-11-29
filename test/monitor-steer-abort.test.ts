@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import test from 'node:test';
 import type { MockStep } from '../src/adapters/mock.js';
 import { monitor } from '../src/butlers/index.js';
+import { DEFAULT_CONFIG, Store } from '../src/store.js';
 import type { WorkerOrder } from '../src/types.js';
 import { START, fx, harness } from './helpers/tmp.js';
 
@@ -47,6 +48,10 @@ test('진행 4번 → STEER가 수행원에게 전달되고, 진전 없는 6번 
     // ② 그 뒤 진전 없는 관찰 6번 → 정체 관제 → ABORT: 중단(SIGTERM 기록) + 같은 마일스톤 재발주
     assert.equal(monitorCalls[1]?.purpose, 'stall');
     assert.match(monitorCalls[1]?.userMessage ?? '', /진전 없는 관찰 연속: 6회/);
+    assert.match(monitorCalls[1]?.userMessage ?? '', /## 직전 관제 판정 \(이 실행에서\)\n정기 관제 · 약 \d+초 전: STEER — /);
+    // 다시 띄운 실행의 첫 관제에는 죽인 실행의 판정(ABORT)이 "이미 기다렸다"는 근거로 딸려 오지 않는다
+    assert.equal(monitorCalls[2]?.purpose, 'stall');
+    assert.match(monitorCalls[2]?.userMessage ?? '', /## 직전 관제 판정 \(이 실행에서\)\n\(없음\)/);
     assert.match(monitorCalls[1]?.userMessage ?? '', new RegExp(`## 이미 내린 지시 \\(반복 금지\\)\\n- ${steer}`));
     assert.deepEqual(first?.signals, ['SIGTERM']);
     assert.equal(first?.stopReason, 'abort');
@@ -111,7 +116,8 @@ test('정체 관제는 수행원이 무엇을 하던 중이었는지 본다: 관
   // m1 첫 실행: 명령 하나를 걸고 조용해진다. 첫 정체에서는 기다리고(KEEP), 두 번째 정체에서 끊는다(ABORT)
   const script = (order: WorkerOrder): MockStep[] => {
     if (order.milestoneId === 'm1' && order.reason === 'work') {
-      return [{ emit: '의존성을 설치합니다' }, { run: { command: 'npm install', output: 'added 120 packages' } }, { emit: '플로우 테스트를 돌립니다' }, { sleepMs: 600000 }];
+      // 여러 줄짜리 명령: 마지막 이벤트는 이벤트 단위로 보여야 한다(글 꼬리만 자르면 [tool] 표시가 사라진다)
+      return [{ emit: '의존성을 설치합니다' }, { run: { command: 'npm install \\\n  --no-audit \\\n  --no-fund', output: 'added 120 packages' } }, { emit: '플로우 테스트를 돌립니다' }, { sleepMs: 600000 }];
     }
     if (order.milestoneId === 'm1') {
       return [
@@ -132,14 +138,74 @@ test('정체 관제는 수행원이 무엇을 하던 중이었는지 본다: 관
     const [first, second] = h.runner.callsFor('monitor').map((call) => call.userMessage);
     assert.deepEqual(h.runner.callsFor('monitor').map((call) => call.purpose), ['stall', 'stall']);
     // 첫 정체: 방금 무엇을 하고 있었는지가 보인다
-    assert.match(first ?? '', /## 마지막 수행원 이벤트 \(최근 3줄\)\n\[tool\] bash: npm install\n\[result\] added 120 packages\n플로우 테스트를 돌립니다/);
+    assert.match(first ?? '', /## 마지막 수행원 이벤트 \(최근 3개\)\n\[tool\] bash: npm install \\ …\(\+2줄\)\n\[result\] added 120 packages\n플로우 테스트를 돌립니다/);
     assert.match(first ?? '', /마지막 수행원 이벤트 이후 침묵: 약 [5-7]초/);
-    assert.match(first ?? '', /## 직전 관제 판정\n\(없음\)/);
+    assert.match(first ?? '', /## 직전 관제 판정 \(이 실행에서\)\n\(없음\)/);
+    assert.match(first ?? '', /생성 중 신호\(`\[writing\]`\): 꺼짐/, 'mock 수행원은 생성 중 신호를 내지 않는다');
     // 두 번째 정체: 지난 관제 뒤로 새 이벤트는 없지만, 하던 일과 누적 침묵, 직전에 기다리기로 한 판정이 그대로 실린다
     assert.match(second ?? '', /## 지난 관제 이후 수행원 이벤트\n\(없음\)/);
-    assert.match(second ?? '', /## 마지막 수행원 이벤트 \(최근 3줄\)\n\[tool\] bash: npm install\n\[result\] added 120 packages\n플로우 테스트를 돌립니다/);
+    assert.match(second ?? '', /## 마지막 수행원 이벤트 \(최근 3개\)\n\[tool\] bash: npm install \\ …\(\+2줄\)\n\[result\] added 120 packages\n플로우 테스트를 돌립니다/);
     assert.match(second ?? '', /마지막 수행원 이벤트 이후 침묵: 약 1[1-3]초/);
-    assert.match(second ?? '', /## 직전 관제 판정\nKEEP — /);
+    assert.match(second ?? '', /## 직전 관제 판정 \(이 실행에서\)\n정체 호출 · 약 [5-7]초 전: KEEP — /);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('관제는 수행원이 생성 중 신호를 내는지 안다: 수행원 실행 플래그에 --include-partial-messages가 있으면 "켜짐"', async () => {
+  const plan = fx<{ milestones: Array<Record<string, unknown>> }>('plan');
+  const claudePlan = { ...plan, milestones: plan.milestones.map((m) => ({ ...m, worker: 'claude' })) };
+  const script = (order: WorkerOrder): MockStep[] => {
+    if (order.milestoneId === 'm1' && order.reason === 'work') return [{ emit: 'm1 시작' }, { sleepMs: 600000 }];
+    if (order.milestoneId === 'm1') {
+      return [
+        { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } }, { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
+        { commit: 'feat: store' }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
+      ];
+    }
+    return [
+      { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } },
+      { commit: 'feat: cli' }, { run: { command: 'node todo.mjs add 우유 && node todo.mjs list', output: '추가: 1. 우유\n1. [ ] 우유' } },
+      { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
+    ];
+  };
+  const h = harness({ ...queues([fx('monitor-abort')]), strategy: [claudePlan] }, { script });
+  try {
+    // 설정을 미리 둔다(가짜 수행원이 claude 자리에 앉는다. 실제 CLI는 부르지 않는다)
+    new Store(h.repo).init({
+      ...DEFAULT_CONFIG,
+      adapters: { ...DEFAULT_CONFIG.adapters, claude: { bin: null, extraArgs: ['--permission-mode', 'auto', '--include-partial-messages'] } },
+    });
+    const { code } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', { workers: ['claude'], limits: { pollIntervalMs: 1000 } });
+    assert.equal(code, 0);
+    assert.match(h.runner.callsFor('monitor')[0]?.userMessage ?? '', /생성 중 신호\(`\[writing\]`\): 켜짐/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('진행 표식만 이어지는 구간은 정체가 아니다: 정체 관제를 부르지 않는다', async () => {
+  // m1: 커밋도 새 파일도 없이 10초 동안 [writing] 표식만 낸다(긴 파일을 쓰는 중). 관찰은 1초마다, 정체 기준은 6관찰이다
+  const writing: MockStep[] = Array.from({ length: 10 }, (): MockStep => ({ emit: '[writing]', sleepMs: 1000 }));
+  const script = (order: WorkerOrder): MockStep[] => (order.milestoneId === 'm1'
+    ? [
+      { sleepMs: 500 }, ...writing,
+      { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } }, { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
+      { commit: 'feat: store' }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
+    ]
+    : [
+      { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } },
+      { commit: 'feat: cli' }, { run: { command: 'node todo.mjs add 우유 && node todo.mjs list', output: '추가: 1. 우유\n1. [ ] 우유' } },
+      { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
+    ]);
+  const h = harness(queues([fx('monitor-keep'), fx('monitor-keep'), fx('monitor-keep')]), { script });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0);
+    const purposes = h.runner.callsFor('monitor').map((call) => call.purpose);
+    assert.ok(purposes.length >= 2, '진전이 이어지므로 정기 관제는 돈다');
+    assert.ok(purposes.every((purpose) => purpose === 'tick'), `정체 관제는 없다: ${purposes.join(', ')}`);
+    assert.equal(state.aborts, 0);
   } finally {
     h.cleanup();
   }

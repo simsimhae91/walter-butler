@@ -138,13 +138,13 @@ test('관제 프롬프트: 커밋이 없다는 것만으로는 정체가 아니�
   const message = monitor.buildUserMessage(ctxFor(state, 'stall', {
     observation: {
       milestoneId: 'm1', elapsedMinutes: 9, newCommits: 0, filesTouched: 4, errorRepeats: 0, stallCount: 6, lines: '',
-      lastEvents: '[tool] Bash: npx playwright test onboarding', silentSeconds: 95, streamsWriting: true,
+      lastEvents: '[tool] Bash: npx playwright test onboarding', silentSeconds: 95, streamsWriting: true, lastDecision: '',
     },
   }));
   assert.match(message, /마지막 수행원 이벤트 이후 침묵: 약 95초/);
-  assert.match(message, /## 마지막 수행원 이벤트 \(최근 3줄\)\n\[tool\] Bash: npx playwright test onboarding/);
+  assert.match(message, /## 마지막 수행원 이벤트 \(최근 3개\)\n\[tool\] Bash: npx playwright test onboarding/);
   assert.match(message, /생성 중 신호\(`\[writing\]`\): 켜짐/);
-  assert.match(message, /## 직전 관제 판정\n\(없음\)/);
+  assert.match(message, /## 직전 관제 판정 \(이 실행에서\)\n\(없음\)/);
 });
 
 test('주인이 실행 중에 넣은 지시는 마일스톤이 바뀌어도 남는다: 다음 수행원 지시서와 집사 프롬프트에 실린다', () => {

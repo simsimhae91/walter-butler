@@ -96,13 +96,13 @@ test('모든 집사 호출에 주인 프로파일과 브리프가 인라인된�
     assert.match(gateCall, /변경 파일 \(3개\)/);
     // 문지기에게 수행원이 쓴 글과 walter가 기록한 도구 출력은 따로 간다
     assert.match(gateCall, /수행원 완료 보고 \(수행원이 쓴 글이다\. 주장이지 증거가 아니다\):\n검증: node --test →/);
-    const checks = gateCall.slice(gateCall.indexOf('검증·테스트로 보이는 도구 실행 기록'), gateCall.indexOf('실행 로그 꼬리'));
+    const checks = gateCall.slice(gateCall.indexOf('검증·테스트로 보이는 도구 출력'), gateCall.indexOf('실행 로그 꼬리'));
     assert.match(checks, /\[result\] tests 2, pass 2, fail 0/);
-    assert.ok(!checks.includes('검증: node --test →'), '수행원이 쓴 "검증: …" 문장은 도구 실행 기록 절에 들어가지 않는다');
-    // 실행 폴더에는 도구 실행 기록(명령과 출력)만 따로 남는다(문지기 검증기가 인용을 여기에 대조한다)
-    const toolRecord = fs.readFileSync(path.join(h.goalDir(done.state), 'runs', h.adapter.starts[1]?.runId ?? '', 'tool-record.log'), 'utf8');
-    assert.match(toolRecord, /\[tool\] bash: node todo\.mjs add 우유 && node todo\.mjs list\n\[result\] 추가: 1\. 우유\n1\. \[ \] 우유\n\[tool\] bash: node --test\n\[result\] tests 2, pass 2, fail 0/);
-    assert.ok(!toolRecord.includes('m2 시작') && !toolRecord.includes('검증:'), '수행원이 쓴 글은 들어가지 않는다');
+    assert.ok(!checks.includes('검증: node --test →'), '수행원이 쓴 "검증: …" 문장은 도구 출력 절에 들어가지 않는다');
+    // 실행 폴더에는 도구가 낸 출력만 따로 남는다(문지기 검증기가 인용을 여기에 대조한다)
+    const toolOutput = fs.readFileSync(path.join(h.goalDir(done.state), 'runs', h.adapter.starts[1]?.runId ?? '', 'tool-output.log'), 'utf8');
+    assert.equal(toolOutput, '[result] 추가: 1. 우유\n1. [ ] 우유\n[result] tests 2, pass 2, fail 0\n');
+    assert.ok(!toolOutput.includes('m2 시작') && !toolOutput.includes('검증:') && !toolOutput.includes('[tool]'), '수행원이 쓴 글도, 수행원이 넣은 명령 문구도 들어가지 않는다');
     // 수행원에게도 알린다: 보고에 적는 것이 아니라 실행한 기록이 증거다
     assert.match(h.adapter.starts[0]?.prompt ?? '', /문지기는 네가 쓴 글이 아니라 실제로 실행된 명령과 그 출력을 근거로 판정한다/);
   } finally {

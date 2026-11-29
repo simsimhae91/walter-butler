@@ -265,6 +265,60 @@ test('stream-json 파서: 생성 중·도구 실행 중 신호는 짧은 표식 
     [{ kind: 'text', at: 't', text: '[task] completed: Run the test suite' }]);
 });
 
+test('stream-json 파서: 긴 도구 출력은 가운데를 줄이고 끝을 남긴다(테스트 요약 줄은 끝에 있다)', () => {
+  const body = `${Array.from({ length: 400 }, (_, i) => `✔ case ${i} (0.1ms)`).join('\n')}\nℹ tests 400\nℹ pass 400\nℹ fail 0`;
+  const [event] = parseClaudeLine(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: body }] } }), 't').events;
+  assert.ok(event?.kind === 'text');
+  assert.ok(event.text.length < 4200, `${body.length}자가 ${event.text.length}자로 줄었다`);
+  assert.match(event.text, /^\[result\] ✔ case 0 /);
+  assert.match(event.text, /…\[가운데 \d+자 생략\]…/);
+  assert.ok(event.text.endsWith('ℹ tests 400\nℹ pass 400\nℹ fail 0'), '문지기가 인용할 요약 줄이 기록에 남는다');
+  const [failed] = parseClaudeLine(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', is_error: true, content: body.replace('fail 0', 'fail 3') }] } }), 't').events;
+  assert.ok(failed?.kind === 'error' && failed.message.endsWith('ℹ fail 3'));
+});
+
+test('stream-json 파서: 스트림 오류 조각은 버리지 않고 error로 남긴다', () => {
+  const events = parseClaudeLine(JSON.stringify({ type: 'stream_event', event: { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } } }), 't').events;
+  assert.deepEqual(events, [{ kind: 'error', at: 't', message: '[stream] Overloaded' }]);
+});
+
+test('claude 어댑터: 생각과 쓰기가 번갈아 쏟아져도 표식은 종류마다 관찰 주기에 하나다', async () => {
+  const s = setup({ FAKE_STREAM: '100', FAKE_STREAM_ALTERNATE: '1' }, ['--include-partial-messages']);
+  try {
+    const handle = await s.adapter.start(orderFor(s.repo, s.runDir));
+    await handle.waitDone();
+    const markers = handle.events(0).filter((e) => e.kind === 'text' && (e.text === '[writing]' || e.text === '[thinking]')).length;
+    assert.ok(markers >= 2 && markers < 50, `번갈아 온 조각 100줄이 표식 ${markers}줄로 줄었다`);
+  } finally {
+    rm(s.root);
+  }
+});
+
+test('claude 어댑터: 조각이 계속 오면 표식도 계속 남는다(오래 쓰는 수행원이 정체로 보이지 않게)', async () => {
+  // 조각 8줄을 관찰 주기(40ms)보다 긴 간격(100ms)으로 낸다: 한 번만 남기고 마는 것이 아니라 주기가 지날 때마다 다시 남아야 한다.
+  // (읽는 쪽이 바쁘면 두 줄이 붙어 도착할 수 있어 정확히 8은 아니다)
+  const s = setup({ FAKE_STREAM: '8', FAKE_STREAM_GAP_MS: '100' }, ['--include-partial-messages']);
+  try {
+    const handle = await s.adapter.start(orderFor(s.repo, s.runDir));
+    await handle.waitDone();
+    const writing = handle.events(0).filter((e) => e.kind === 'text' && e.text === '[writing]').length;
+    assert.ok(writing >= 4 && writing <= 8, `0.8초 동안 표식 ${writing}줄`);
+  } finally {
+    rm(s.root);
+  }
+});
+
+test('claude 어댑터: 최종 보고 없이 죽으면 수행원이 마지막으로 쓴 글을 남긴다(표식이나 도구 출력이 아니라)', async () => {
+  const s = setup({ FAKE_DIE_RUNNING: '1' });
+  try {
+    const result = await (await s.adapter.start(orderFor(s.repo, s.runDir))).waitDone();
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.finalMessage, '작업을 시작합니다');
+  } finally {
+    rm(s.root);
+  }
+});
+
 test('claude 어댑터: 쏟아지는 생성 중 조각은 표식 몇 줄로 줄이고, 최종 보고는 그대로다', async () => {
   // 조각 100줄(약 17KB): 가짜 CLI가 곧바로 종료해도 파이프 버퍼 안이라 출력이 잘리지 않는다
   const s = setup({ FAKE_STREAM: '100' }, ['--include-partial-messages']);

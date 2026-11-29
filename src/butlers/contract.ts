@@ -19,7 +19,8 @@ export interface RunObservation {
   errorRepeats: number;
   stallCount: number;
   lines: string;            // 지난 관제 이후 수행원 이벤트(이미 잘라 둔 것)
-  lastEvents: string;       // 관제 표시와 무관한 최근 수행원 이벤트 3줄(무엇을 하던 중이었나)
+  lastEvents: string;       // 관제 표시와 무관한 최근 수행원 이벤트 3개, 이벤트마다 첫 줄(무엇을 하던 중이었나)
+  lastDecision: string;     // 이 실행에서 내린 직전 관제 판정(언제·왜 불렸는지 포함). 없으면 빈 문자열
   silentSeconds: number;    // 마지막 수행원 이벤트 이후 흐른 시간
   streamsWriting: boolean;  // 수행원이 생성 중 조각 신호([writing])를 내는가. 아니면 긴 출력을 쓰는 동안 조용하다
 }
@@ -34,9 +35,9 @@ export interface EvidenceFacts {
   filesTouched: string[];
   finalMessage: string;     // 수행원이 쓴 완료 보고(주장)
   logText: string;          // 실행 로그 전문(수행원이 쓴 글이 섞여 있다)
-  toolRecord: string;       // walter가 기록한 도구 실행 기록: 실행된 명령과 그 출력(인용 대조용). 수행원이 쓴 글은 들어 있지 않다
+  toolOutput: string;       // 도구가 낸 출력만(인용 대조용). 수행원이 쓴 글도, 수행원이 넣은 명령 문구도 들어 있지 않다
   logTail: string;          // 프롬프트용으로 자른 꼬리
-  checks: string;           // 도구 실행 기록에서 검증·테스트로 보이는 줄
+  checks: string;           // 도구 출력에서 검증·테스트로 보이는 줄
   diffStat: string;
 }
 

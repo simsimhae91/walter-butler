@@ -1,7 +1,7 @@
 import type { AdapterProbe, WorkerAdapter, WorkerEvent, WorkerHandle, WorkerId, WorkerOrder } from '../types.js';
 import { isRecord, safeParse } from '../util/json.js';
 import { freshSessionEnv, probeBin } from '../util/proc.js';
-import { CliWorkerHandle, clipText, type CliWorkerSpec, type ParsedLine } from './cliworker.js';
+import { CliWorkerHandle, clipEnds, clipText, type CliWorkerSpec, type ParsedLine } from './cliworker.js';
 import { binFor, type CliAdapterOptions } from './types.js';
 
 function toolSummary(input: unknown): string {
@@ -26,6 +26,10 @@ export function parseClaudeLine(line: string, at: string): ParsedLine {
   if (obj.type === 'stream_event') {
     const event = isRecord(obj.event) ? obj.event : {};
     const delta = isRecord(event.delta) ? event.delta : {};
+    if (event.type === 'error') {
+      const error = isRecord(event.error) ? event.error : {};
+      return { events: [{ kind: 'error', at, message: `[stream] ${clipText(typeof error.message === 'string' ? error.message : line, 300)}` }] };
+    }
     if (event.type !== 'content_block_delta') return { events: [] };
     const thinking = delta.type === 'thinking_delta' || delta.type === 'signature_delta';
     return { events: [{ kind: 'text', at, text: thinking ? '[thinking]' : '[writing]' }] };
@@ -75,7 +79,7 @@ export function parseClaudeLine(line: string, at: string): ParsedLine {
       } else if (block.type === 'tool_use') {
         events.push({ kind: 'tool', at, name: typeof block.name === 'string' ? block.name : 'tool', summary: toolSummary(block.input) });
       } else if (block.type === 'tool_result') {
-        const text = clipText(blockText(block.content), 2000);
+        const text = clipEnds(blockText(block.content));
         // 도구가 낸 출력이다(0이 아닌 코드로 끝난 명령의 출력 포함). 수행원이 쓴 글과 구분해 둔다
         if (block.is_error === true) events.push({ kind: 'error', at, message: text || '도구 오류', from: 'tool' });
         else if (text.trim()) events.push({ kind: 'text', at, text: `[result] ${text}`, from: 'tool' });

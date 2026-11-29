@@ -60,7 +60,7 @@ test('코드 강제 검증: 문지기가 PASS라고 해도 증거가 "없음"이
       .filter((event): event is Extract<typeof event, { type: 'BUTLER_REPORTED' }> => event.type === 'BUTLER_REPORTED' && event.payload.role === 'gate')
       .map((event) => (event.payload as Extract<ButlerReport, { role: 'gate' }>).report as GateReport);
     assert.deepEqual(gates.map((g) => g.verdict), ['PASS', 'REJECT', 'PASS']);
-    assert.deepEqual(gates[1]?.enforced, ['c1: 증거 없음', 'c2: 증거가 walter의 기록(변경 파일·커밋·도구 실행 기록)을 인용하지 않음']);
+    assert.deepEqual(gates[1]?.enforced, ['c1: 증거 없음', 'c2: 증거가 walter의 기록(변경 파일·커밋·도구 출력)을 인용하지 않음']);
 
     const rework = h.adapter.starts[2]?.prompt ?? '';
     assert.match(rework, /문지기의 통과 판정에 walter가 기록한 증거가 없어 엔진이 반려했다/);
@@ -103,7 +103,7 @@ test('코드 강제 검증: 문지기가 수행원이 쓴 글을 인용해 PASS�
       .map((event) => (event.payload as Extract<ButlerReport, { role: 'gate' }>).report as GateReport);
     assert.deepEqual(gates.map((g) => g.verdict), ['PASS', 'REJECT', 'PASS']);
     assert.deepEqual(gates[1]?.enforced, [
-      'c1: 인용한 문구가 수행원이 쓴 글에만 있고 도구 실행 기록에 없음', 'c2: 인용한 문구가 수행원이 쓴 글에만 있고 도구 실행 기록에 없음',
+      'c1: 인용한 문구가 도구 출력에 없음(수행원이 쓴 글이나 명령 이름은 증거가 아니다)', 'c2: 인용한 문구가 도구 출력에 없음(수행원이 쓴 글이나 명령 이름은 증거가 아니다)',
     ]);
     assert.match(h.adapter.starts[2]?.prompt ?? '', /확인 명령을 직접 실행하라/);
   } finally {
@@ -206,22 +206,31 @@ test('권한에 막힌 수행원: 코드 3으로 묻고, "막힌 채로 검증�
     ? [
       { write: { path: 'src/store.mjs', content: 'export const add = () => {};\n' } }, { write: { path: 'test/store.test.mjs', content: '// tests\n' } },
       { deny: 'Bash: node --test' }, { deny: 'Bash: git commit -m "feat: store"' },
-      { emit: '검증과 커밋은 하지 못했습니다.' }, { exit: 0 },
+      { emit: '검증과 커밋은 하지 못했습니다. (참고: tests 2, pass 2, fail 0 은 실행하지 못함)' }, { exit: 0 },
     ]
     : [
       { write: { path: 'todo.mjs', content: '// cli\n' } }, { write: { path: 'README.md', content: '# todo\n' } }, { commit: 'feat: cli' },
       { run: { command: 'node todo.mjs add 우유 && node todo.mjs list', output: '추가: 1. 우유\n1. [ ] 우유' } }, { run: { command: 'node --test', output: 'tests 2, pass 2, fail 0' } }, { exit: 0 },
     ]);
-  const h = harness(queues([fx('gate-pass-m1'), fx('gate-pass-m2')], 2), { script });
+  // 주인이 "막힌 채로 검증에 넘긴다"를 골랐다. 문지기는 실행하지 못한 테스트의 숫자를 수행원의 글에서 인용하면 안 된다:
+  // 그렇게 쓴 통과(gate-pass-m1 그대로)는 엔진이 반려하고, 파일이 만들어진 것만 근거로 든 판정은 받는다
+  const m1 = fx<GateReport>('gate-pass-m1');
+  const honest = { ...m1, checked: m1.checked.map((c) => (c.criterionId === 'm1.d2' ? { ...c, evidence: 'test/store.test.mjs 추가(실행은 권한에 막혔고 주인이 그대로 넘기기로 했다)' } : c)) };
+  const h = harness(queues([m1, honest, fx('gate-pass-m2')], 3), { script });
   try {
     const asked = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
     assert.equal(asked.code, 3);
     assert.equal(asked.state.pendingQuestion?.kind, 'permission');
     assert.equal(h.runner.callsFor('redteam').length, 1, '착수 전 검증 한 번뿐: 권한 문제로 레드팀·중재를 돌리지 않았다');
     assert.match(h.out.join('\n'), /근거: Bash: node --test \/ Bash: git commit -m "feat: store"/);
-    const done = await h.orch.answer(asked.state.pendingQuestion?.id ?? '', '2', null, { resume: true });
+    const again = await h.orch.answer(asked.state.pendingQuestion?.id ?? '', '2', null, { resume: true });
+    // 첫 문지기 판정은 수행원의 글 "(참고: tests 2, pass 2, fail 0 …)"을 인용했다 → 엔진 반려 → 재작업 → 또 권한에 막힘
+    assert.equal(again.code, 3);
+    assert.equal(again.state.gateRejects, 1);
+    assert.equal(again.state.gate?.enforced?.[0], 'm1.d2: 인용한 문구가 도구 출력에 없음(수행원이 쓴 글이나 명령 이름은 증거가 아니다)');
+    const done = await h.orch.answer(again.state.pendingQuestion?.id ?? '', '2', null, { resume: true });
     assert.equal(done.code, 0);
-    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'work'], ['m2', 'work']]);
+    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.reason]), [['m1', 'work'], ['m1', 'rework'], ['m2', 'work']]);
   } finally {
     h.cleanup();
   }

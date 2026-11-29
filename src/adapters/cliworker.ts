@@ -32,8 +32,21 @@ export interface CliWorkerSpec {
 const clip = (text: string, max = 4000): string => (text.length > max ? `${text.slice(0, max)}…[잘림 ${text.length - max}자]` : text);
 export const clipText = clip;
 
+/**
+ * 도구 출력용: 앞 1/4과 끝 3/4을 남기고 가운데를 줄인다.
+ * 검증 명령의 요약(tests / pass / fail)은 출력의 끝에 있다. 앞만 남기면 문지기가 인용할 줄이 기록에서 사라진다.
+ */
+export function clipEnds(text: string, max = 4000): string {
+  if (text.length <= max) return text;
+  const head = Math.floor(max / 4);
+  return `${text.slice(0, head)}\n…[가운데 ${text.length - max}자 생략]…\n${text.slice(text.length - (max - head))}`;
+}
+
 /** 내용 없이 "살아 있다"만 알리는 표식 줄: `[thinking]`, `[writing]`. */
 export const isMarker = (text: string): boolean => /^\[[a-z]+\]$/.test(text);
+
+/** walter가 붙인 표시로 시작하는 줄(`[result]`, `[running]`, `[hook]` …). 수행원이 직접 쓴 글이 아니다. */
+const isTagged = (text: string): boolean => /^\[[^\]\n]{1,24}\]/.test(text);
 
 /**
  * 자식 프로세스 하나(STEER로 다시 띄우면 여러 구간)를 수행원 핸들로 감싼다.
@@ -59,8 +72,7 @@ export class CliWorkerHandle implements WorkerHandle {
   private finished = false;
   private finalMessage = '';
   private lastText = '';
-  private lastMarker = '';
-  private lastMarkerAt = 0;
+  private readonly markerAt = new Map<string, number>();
   private lastProgress = '';
   private readonly base: string | null;
   private readonly isGit: boolean;
@@ -161,13 +173,13 @@ export class CliWorkerHandle implements WorkerHandle {
     if (parsed.denials) this.denials = [...new Set([...this.denials, ...parsed.denials])];
     for (const event of parsed.events) {
       if (event.kind === 'text' && isMarker(event.text)) {
-        // 생성 중 조각은 초당 수십 줄이 온다. 같은 표식은 관찰 주기에 한 번만 남긴다(진전으로 세기에는 그것으로 충분하다)
+        // 생성 중 조각은 초당 수십 줄이 온다. 표식은 종류마다 관찰 주기에 한 번만 남긴다(진전으로 세기에는 그것으로 충분하다).
+        // 조각이 계속 오는 한 주기마다 다시 남으므로, 오래 쓰는 수행원이 조용해 보이지 않는다
         const now = Date.now();
-        if (event.text === this.lastMarker && now - this.lastMarkerAt < this.spec.progressMs) continue;
-        this.lastMarker = event.text;
-        this.lastMarkerAt = now;
-      } else if (event.kind === 'text') {
-        this.lastText = event.text; // 수행원이 직접 낸 마지막 글(최종 보고가 따로 없을 때 쓴다)
+        if (now - (this.markerAt.get(event.text) ?? -Infinity) < this.spec.progressMs) continue;
+        this.markerAt.set(event.text, now);
+      } else if (event.kind === 'text' && event.from !== 'tool' && !isTagged(event.text)) {
+        this.lastText = event.text; // 수행원이 직접 쓴 마지막 글(최종 보고가 따로 없을 때 쓴다). 표식·도구 출력은 아니다
       }
       this.push(event);
     }

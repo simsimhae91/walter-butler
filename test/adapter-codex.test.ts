@@ -105,6 +105,10 @@ test('codex 파서: 명령이 낸 출력에는 출처 표시(from: tool)가 붙�
   assert.deepEqual(done.events, [{ kind: 'text', at: 't', text: '[result] exit 0 ℹ fail 0', from: 'tool' }]);
   const old = parseCodexLine(JSON.stringify({ id: '1', msg: { type: 'exec_command_end', exit_code: 1, stdout: 'ℹ fail 1' } }), 't');
   assert.deepEqual(old.events, [{ kind: 'text', at: 't', text: '[result] exit 1 ℹ fail 1', from: 'tool' }]);
+  // 긴 출력은 가운데를 줄이고 끝(요약 줄)을 남긴다
+  const long = `${'x'.repeat(9000)}\nℹ fail 0`;
+  const clipped = parseCodexLine(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'npm test', exit_code: 0, aggregated_output: long } }), 't').events[0];
+  assert.ok(clipped?.kind === 'text' && clipped.text.length < 4300 && clipped.text.endsWith('ℹ fail 0') && /…\[가운데 \d+자 생략\]…/.test(clipped.text));
   const said = parseCodexLine(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '테스트가 통과했습니다' } }), 't');
   assert.deepEqual(said.events, [{ kind: 'text', at: 't', text: '테스트가 통과했습니다' }]);
 });

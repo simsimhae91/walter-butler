@@ -34,6 +34,13 @@ const REASON_LABEL: Record<WorkerOrder['reason'], string> = { work: '착수', re
 const CHECK_LIKE = /\b(tests?|pass(ed|ing)?|fail(ed|ures?)?|ok|error|assert|✓|✔|✗|✘)\b|통과|실패|검증|확인/i;
 const TRANSPORT_RETRIES = 2;
 
+/** 이벤트 하나를 한 줄로: 첫 줄만 보이고, 뒤에 줄이 더 있으면 몇 줄인지 적는다. */
+function headline(text: string): string {
+  const [first = '', ...rest] = text.split('\n');
+  const clipped = first.length > 300 ? `${first.slice(0, 300)}…` : first;
+  return rest.length > 0 ? `${clipped} …(+${rest.length}줄)` : clipped;
+}
+
 /** 수행원에게 그대로 넘기는 지시서. 계획의 order에 완료 조건·고칠 것·금지 사항·작업 규칙을 붙인다. */
 export function composeOrder(state: GoalState, milestone: Milestone, reason: WorkerOrder['reason'], runId: string, store: Store): WorkerOrder {
   const brief = state.brief;
@@ -109,7 +116,8 @@ export class Effects {
   private probes: WorkerStatus[] | null = null;
   private cursor = 0;
   private lines: string[] = [];
-  private record: string[] = [];    // 도구 실행 기록: 실행된 명령과 그 출력(수행원이 쓴 글은 뺀다). 문지기 검증기가 인용을 여기에 대조한다
+  private outputs: string[] = [];   // 도구가 낸 출력만(수행원이 쓴 글도, 수행원이 넣은 명령 문구도 뺀다). 문지기 검증기가 인용을 여기에 대조한다
+  private lastDecision: { at: number; purpose: string; text: string } | null = null;   // 이 실행에서 내린 직전 관제 판정
   private commits = 0;
   private files = 0;
   private monitorMark = 0;
@@ -232,6 +240,7 @@ export class Effects {
         if (payload.role === 'monitor') {
           this.monitorMark = this.lines.length;
           this.commitsAtMonitor = this.commits;
+          this.lastDecision = { at: this.deps.clock.now().getTime(), purpose: effect.purpose, text: `${payload.report.action} — ${payload.report.reason}` };
         }
         // 7번 집사의 한 줄은 프로파일에 실제로 몇 줄이 들어갔는지 안 뒤(updateProfile)에 낸다
         if (payload.role !== 'retro') this.deps.out(`${label}${def.summarize(report)}${consulted.repaired ? ' (출력 1회 복구)' : ''}`);
@@ -273,7 +282,8 @@ export class Effects {
       this.handle = await adapter.start(order);
       this.cursor = 0;
       this.lines = [];
-      this.record = [];
+      this.outputs = [];
+      this.lastDecision = null;
       this.lastEventAt = this.deps.clock.now().getTime();
       this.commits = 0;
       this.files = 0;
@@ -321,10 +331,10 @@ export class Effects {
       } else {
         newLines += 1;
         const line = renderWorkerEvent(event);
-        if (event.kind === 'tool' || ((event.kind === 'text' || event.kind === 'error') && event.from === 'tool')) this.record.push(line);
-        // 진행 표식은 진전으로는 세되 로그에는 쌓지 않는다: 같은 표식은 한 줄, 도구 실행 중 신호는 마지막 것만 남긴다
+        if ((event.kind === 'text' || event.kind === 'error') && event.from === 'tool') this.outputs.push(line);
+        // 진행 표식은 진전으로는 세되 로그에는 쌓지 않는다: 표식이 이어지는 동안 같은 표식은 한 줄, 도구 실행 중 신호는 마지막 것만 남긴다
         const last = this.lines.at(-1);
-        if (isMarker(line) && last === line) continue;
+        if (isMarker(line) && this.trailingMarkers().includes(line)) continue;
         if (line.startsWith('[running] ') && last?.startsWith('[running] ')) this.lines[this.lines.length - 1] = line;
         else this.lines.push(line);
       }
@@ -346,26 +356,39 @@ export class Effects {
     return { newCommits, filesTouched: files, newLines, errorSignature: repeat.signature, errorRepeats: repeat.repeats };
   }
 
-  /** 실행 로그 전문(transcript.log)과, 그중 도구 실행 기록(명령과 출력)만 모은 것(tool-record.log)을 남긴다. */
+  /** 로그 끝에 이어져 있는 진행 표식들(생각과 쓰기가 번갈아 와도 한 덩어리로 본다). */
+  private trailingMarkers(): string[] {
+    const tail: string[] = [];
+    for (let i = this.lines.length - 1; i >= 0 && isMarker(this.lines[i] as string); i--) tail.push(this.lines[i] as string);
+    return tail;
+  }
+
+  /** 실행 로그 전문(transcript.log)과, 그중 도구가 낸 출력만 모은 것(tool-output.log)을 남긴다. */
   saveTranscript(goalId: string, runId: string): void {
     const runDir = this.deps.store.runDir(goalId, runId);
     atomicWrite(path.join(runDir, 'transcript.log'), `${maskSecrets(this.lines.join('\n'))}\n`);
-    atomicWrite(path.join(runDir, 'tool-record.log'), `${maskSecrets(this.record.join('\n'))}\n`);
+    atomicWrite(path.join(runDir, 'tool-output.log'), `${maskSecrets(this.outputs.join('\n'))}\n`);
   }
 
   private observation(state: GoalState): RunObservation {
     const started = Date.parse(state.runStartedAt ?? state.updatedAt);
+    const now = this.deps.clock.now().getTime();
     return {
       milestoneId: state.currentRun?.milestoneId ?? '',
-      elapsedMinutes: Math.round((this.deps.clock.now().getTime() - started) / 60000),
+      elapsedMinutes: Math.round((now - started) / 60000),
       newCommits: Math.max(0, this.commits - this.commitsAtMonitor),
       filesTouched: this.files,
       errorRepeats: this.lastErrorRepeats,
       stallCount: state.stallCount,
       lines: tailClip(this.lines.slice(this.monitorMark).join('\n')),
-      // 관제 표시와 무관하게: 수행원이 마지막으로 무엇을 하고 있었는지, 그 뒤로 얼마나 조용했는지
-      lastEvents: tailClip(this.lines.slice(-3).join('\n'), 3, 2048),
-      silentSeconds: Math.max(0, Math.round((this.deps.clock.now().getTime() - (this.lastEventAt || started)) / 1000)),
+      // 관제 표시와 무관하게: 수행원이 마지막으로 무엇을 하고 있었는지, 그 뒤로 얼마나 조용했는지.
+      // 이벤트 단위로 첫 줄만 보여 준다(여러 줄짜리 명령의 꼬리만 남으면 [tool] 표시가 사라져 실행 중인 호출을 알아볼 수 없다)
+      lastEvents: maskSecrets(this.lines.slice(-3).map(headline).join('\n')),
+      silentSeconds: Math.max(0, Math.round((now - (this.lastEventAt || started)) / 1000)),
+      // 이 실행에서 내린 판정만: 죽인 실행이나 앞선 시도의 판정을 "이미 기다렸다"는 근거로 넘기지 않는다
+      lastDecision: this.lastDecision
+        ? `${this.lastDecision.purpose === 'stall' ? '정체 호출' : '정기 관제'} · 약 ${Math.max(0, Math.round((now - this.lastDecision.at) / 1000))}초 전: ${this.lastDecision.text}`
+        : '',
       streamsWriting: state.currentRun ? (this.deps.workerArgs?.(state.currentRun.worker) ?? []).includes('--include-partial-messages') : false,
     };
   }
@@ -393,10 +416,10 @@ export class Effects {
     const logText = transcript.length > 512 * 1024 ? transcript.slice(-512 * 1024) : transcript;
     const isGit = isRepoRoot(state.workdir);
     const base = isGit ? this.milestoneBase(state.goalId, runId, state.lastRun?.milestoneId ?? '') : null;
-    // 수행원이 쓴 글("테스트가 통과했습니다")이 검증 결과처럼 보이지 않게, 도구 실행 기록에서만 뽑는다
-    const record = readText(path.join(runDir, 'tool-record.log')) ?? '';
-    const toolRecord = record.length > 512 * 1024 ? record.slice(-512 * 1024) : record;
-    const checks = toolRecord.split('\n').filter((line) => CHECK_LIKE.test(line)).slice(-40).join('\n');
+    // 수행원이 쓴 글("테스트가 통과했습니다")이 검증 결과처럼 보이지 않게, 도구가 낸 출력에서만 뽑는다
+    const outputs = readText(path.join(runDir, 'tool-output.log')) ?? '';
+    const toolOutput = outputs.length > 512 * 1024 ? outputs.slice(-512 * 1024) : outputs;
+    const checks = toolOutput.split('\n').filter((line) => CHECK_LIKE.test(line)).slice(-40).join('\n');
     const commits = isGit ? commitsSince(state.workdir, base) : result.commits;
     const files = isGit ? [...new Set([...filesChangedSince(state.workdir, base), ...result.filesTouched])].sort() : result.filesTouched;
     return {
@@ -404,7 +427,7 @@ export class Effects {
       commits, filesTouched: files,
       finalMessage: maskSecrets(result.finalMessage),
       logText,
-      toolRecord,
+      toolOutput,
       logTail: tailClip(logText),
       checks: tailClip(checks, 40),
       diffStat: isGit ? tailClip(diffStat(state.workdir, base), 60) : '',
