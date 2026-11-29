@@ -1,0 +1,70 @@
+#!/usr/bin/env node
+// 테스트용 가짜 claude CLI. 네트워크도 모델도 없다. 환경변수로 동작을 바꾼다.
+//   WALTER_ARGV_LOG     호출마다 argv를 한 줄(JSON)로 덧붙일 파일
+//   FAKE_COMMIT=1       만든 파일을 git 커밋한다
+//   FAKE_HANG=1         첫 실행은 끝내지 않고 신호를 기다린다(--resume 실행은 끝낸다)
+//   FAKE_IGNORE_TERM=1  SIGTERM을 무시한다
+//   FAKE_SZ=1           .sz/log 3줄과 .sz/contract.json을 쓴다
+//   FAKE_EXIT=N         종료 코드
+//   FAKE_BUTLER_REPLY_FILE / FAKE_BUTLER_EXIT / FAKE_BUTLER_SLEEP_MS   --output-format json(집사 두뇌) 모드
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+
+const argv = process.argv.slice(2);
+const env = process.env;
+if (env.WALTER_ARGV_LOG) appendFileSync(env.WALTER_ARGV_LOG, `${JSON.stringify(argv)}\n`);
+
+if (argv.includes('--version')) {
+  console.log('9.9.9 (fake-claude)');
+  process.exit(0);
+}
+if (argv.includes('--help')) {
+  console.log('  --permission-mode <mode>  (choices: "acceptEdits", "plan")\n  --tools <tools...>  "" for none\n  -r, --resume [value]');
+  process.exit(0);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const emit = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
+const valueOf = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : null);
+const prompt = valueOf('-p') ?? '';
+const resume = valueOf('--resume');
+
+if (valueOf('--output-format') === 'json') {
+  if (env.FAKE_BUTLER_SLEEP_MS) await sleep(Number(env.FAKE_BUTLER_SLEEP_MS));
+  if (env.FAKE_BUTLER_EXIT) {
+    process.stderr.write('fake-claude: 인증 실패 흉내\n');
+    process.exit(Number(env.FAKE_BUTLER_EXIT));
+  }
+  const reply = env.FAKE_BUTLER_REPLY_FILE ? readFileSync(env.FAKE_BUTLER_REPLY_FILE, 'utf8') : '{"ok":true}';
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: reply, session_id: 'sess-butler' }));
+  process.exit(0);
+}
+
+if (env.FAKE_IGNORE_TERM) process.on('SIGTERM', () => {});
+
+const session = resume ?? 'sess-fake-001';
+emit({ type: 'system', subtype: 'init', session_id: session, cwd: process.cwd() });
+emit({ type: 'assistant', message: { content: [{ type: 'text', text: resume ? `이어서 진행: ${prompt}` : '작업을 시작합니다' }] }, session_id: session });
+
+if (env.FAKE_SZ) {
+  mkdirSync('.sz', { recursive: true });
+  for (const line of ['dive: 화면 1 분석', 'dive: 유저 플로우 정리', 'build: 계약 작성']) appendFileSync('.sz/log', `${line}\n`);
+  writeFileSync('.sz/contract.json', '{"screens":1}\n');
+}
+
+emit({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: 'a.txt' } }] }, session_id: session });
+writeFileSync(resume ? 'a2.txt' : 'a.txt', 'a\n');
+writeFileSync(resume ? 'b2.txt' : 'b.txt', 'b\n');
+if (env.FAKE_COMMIT) {
+  execFileSync('git', ['add', '-A']);
+  execFileSync('git', ['-c', 'user.name=fake', '-c', 'user.email=fake@walter.local', 'commit', '-q', '-m', 'feat: fake work']);
+}
+emit({ type: 'user', message: { content: [{ type: 'tool_result', content: 'tests 2, pass 2, fail 0' }] } });
+emit({ type: 'mystery', payload: 42 });
+
+if (env.FAKE_HANG && !resume) await sleep(600000);
+if (env.FAKE_IGNORE_TERM) await sleep(600000);
+if (env.FAKE_SLEEP_MS) await sleep(Number(env.FAKE_SLEEP_MS));
+
+emit({ type: 'result', subtype: 'success', is_error: false, result: resume ? `완료(이어서): ${prompt}` : '완료: 파일 2개를 만들었습니다', session_id: session });
+process.exit(env.FAKE_EXIT ? Number(env.FAKE_EXIT) : 0);

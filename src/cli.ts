@@ -3,12 +3,14 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { resolveAdapter } from './adapters/index.js';
 import { Orchestrator, UsageError } from './orchestrator.js';
 import { Store } from './store.js';
 import type { ButlerBackend, WorkerId } from './types.js';
 import { LockedError } from './util/fsx.js';
 import { excludeWalterDir, isRepoRoot } from './util/diff.js';
-import { captureSync, probeBin } from './util/proc.js';
+import { captureSync } from './util/proc.js';
+import { RealClock } from './util/time.js';
 
 export interface CliIO {
   out: (line: string) => void;
@@ -39,16 +41,18 @@ export function resolveRepo(repo: string | undefined, io: CliIO): string {
 
 async function cmdInit(repoPath: string, io: CliIO): Promise<number> {
   fs.mkdirSync(repoPath, { recursive: true });
-  const store = new Store(repoPath);
-  const created = store.init();
+  const orch = new Orchestrator({ repoPath, out: io.out, env: io.env });
+  const { created, notes } = await orch.ensureInit(['claude', 'codex', 'sz', 'butler']);
   const excluded = excludeWalterDir(repoPath);
   for (const file of created) io.out(`만듦  ${path.relative(io.cwd, file) || file}`);
-  if (created.length === 0) io.out(`.walter/가 이미 있습니다 (${store.root}). 기존 파일은 건드리지 않았습니다.`);
+  if (created.length === 0) io.out(`.walter/가 이미 있습니다 (${orch.store.root}). 기존 파일은 건드리지 않았습니다.`);
+  for (const note of notes) io.out(`설정  ${note}`);
+  if (notes.length > 0) io.out(`      바꾸려면 ${orch.store.configPath}의 extraArgs를 고치세요.`);
   if (excluded) io.out('.git/info/exclude에 .walter/를 추가했습니다(추적 파일은 건드리지 않음).');
   io.out(isRepoRoot(repoPath)
     ? 'git 저장소입니다. walter run은 walter/<goalId> 브랜치를 만들고 .walter/worktrees/<goalId>에서 작업합니다(원래 작업 트리는 그대로 둡니다).'
     : 'git 저장소 최상위가 아닙니다. walter run은 이 폴더에서 바로 작업하고 커밋은 만들지 않습니다.');
-  io.out(`프로파일: ${store.profilePath} (직접 고쳐도 됩니다)`);
+  io.out(`프로파일: ${orch.store.profilePath} (직접 고쳐도 됩니다)`);
   return 0;
 }
 
@@ -59,17 +63,14 @@ async function cmdDoctor(repoPath: string, io: CliIO): Promise<number> {
   rows.push(['node', 'OK', process.version, process.execPath]);
   const git = captureSync('git', ['--version'], { env: io.env });
   rows.push(['git', git.code === 0 ? 'OK' : '(없음)', git.stdout.trim().replace(/^git version /, '') || '-', git.code === 0 ? '' : 'git을 찾지 못함']);
-  const bins: Array<['sz' | 'claude' | 'codex', string]> = [
-    ['sz', io.env.WALTER_SZ_BIN ?? config.adapters.sz.bin ?? 'claude'],
-    ['claude', io.env.WALTER_CLAUDE_BIN ?? config.adapters.claude.bin ?? 'claude'],
-    ['codex', io.env.WALTER_CODEX_BIN ?? config.adapters.codex.bin ?? 'codex'],
-  ];
-  for (const [id, bin] of bins) {
-    const probe = await probeBin(bin, io.env);
-    rows.push([`수행원 ${id}`, probe.available ? 'OK' : '(없음)', probe.version ?? '-', probe.detail]);
+  const deps = { config, env: io.env, clock: new RealClock(), repoPath, requested: [] };
+  for (const id of ['sz', 'claude', 'codex', 'mock'] as const) {
+    const probe = await resolveAdapter(id, deps).probe();
+    const args = id === 'mock' ? '' : ` · extraArgs: ${config.adapters[id].extraArgs.join(' ') || '(없음)'}`;
+    rows.push([`수행원 ${id}`, probe.available ? 'OK' : '(없음)', probe.version ?? '-', `${probe.detail}${probe.available ? args : ''}`]);
   }
-  rows.push(['수행원 mock', 'OK', '내장', '테스트·데모용']);
-  rows.push(['집사 두뇌', config.butler.backend, config.butler.model ?? '(기본 모델)', store.exists() ? store.configPath : '.walter/ 없음 — walter init']);
+  rows.push(['집사 두뇌', config.butler.backend, config.butler.model ?? '(기본 모델)',
+    store.exists() ? `${store.configPath} · extraArgs: ${config.butler.extraArgs.map((a) => a || '""').join(' ') || '(없음)'}` : '.walter/ 없음 — walter init']);
   for (const line of table(rows)) io.out(line);
   return 0;
 }

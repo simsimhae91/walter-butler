@@ -1,0 +1,120 @@
+import type { AdapterProbe, WorkerAdapter, WorkerEvent, WorkerHandle, WorkerId, WorkerOrder } from '../types.js';
+import { isRecord, safeParse } from '../util/json.js';
+import { probeBin } from '../util/proc.js';
+import { CliWorkerHandle, clipText, type CliWorkerSpec, type ParsedLine } from './cliworker.js';
+import { binFor, type CliAdapterOptions } from './types.js';
+
+function toolSummary(input: unknown): string {
+  if (!isRecord(input)) return '';
+  const key = ['command', 'file_path', 'path', 'pattern', 'url', 'description', 'prompt'].find((k) => typeof input[k] === 'string');
+  return clipText(key ? String(input[key]) : JSON.stringify(input), 300);
+}
+
+function blockText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map((part) => (isRecord(part) && typeof part.text === 'string' ? part.text : '')).filter(Boolean).join('\n');
+}
+
+/** `claude -p --output-format stream-json --verbose`의 NDJSON 한 줄 → 수행원 이벤트. 모르는 줄은 text로 남긴다. */
+export function parseClaudeLine(line: string, at: string): ParsedLine {
+  const raw = (): ParsedLine => ({ events: [{ kind: 'text', at, text: clipText(line) }] });
+  const obj = safeParse(line);
+  if (!isRecord(obj)) return raw();
+  const sessionId = typeof obj.session_id === 'string' ? obj.session_id : undefined;
+  if (obj.type === 'init' || (obj.type === 'system' && (obj.subtype === 'init' || obj.subtype === undefined))) {
+    return { events: [{ kind: 'init', at, sessionId: sessionId ?? null }], ...(sessionId ? { sessionId } : {}) };
+  }
+  if (obj.type === 'assistant' || obj.type === 'user') {
+    const message = isRecord(obj.message) ? obj.message : {};
+    const content = Array.isArray(message.content) ? message.content : typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : [];
+    const events: WorkerEvent[] = [];
+    for (const block of content) {
+      if (!isRecord(block)) continue;
+      if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+        events.push({ kind: 'text', at, text: clipText(block.text) });
+      } else if (block.type === 'tool_use') {
+        events.push({ kind: 'tool', at, name: typeof block.name === 'string' ? block.name : 'tool', summary: toolSummary(block.input) });
+      } else if (block.type === 'tool_result') {
+        const text = clipText(blockText(block.content), 2000);
+        if (block.is_error === true) events.push({ kind: 'error', at, message: text || '도구 오류' });
+        else if (text.trim()) events.push({ kind: 'text', at, text: `[result] ${text}` });
+      }
+    }
+    return events.length > 0 ? { events, ...(sessionId ? { sessionId } : {}) } : { events: [], ...(sessionId ? { sessionId } : {}) };
+  }
+  if (obj.type === 'result') {
+    const result = typeof obj.result === 'string' ? obj.result : '';
+    const failed = obj.is_error === true;
+    const text = result || (typeof obj.subtype === 'string' ? `(결과 본문 없음: ${obj.subtype})` : '');
+    return {
+      events: [failed ? { kind: 'error', at, message: clipText(text || '수행원이 오류로 끝남') } : { kind: 'text', at, text: clipText(text) }],
+      finalMessage: text,
+      ...(sessionId ? { sessionId } : {}),
+    };
+  }
+  return raw();
+}
+
+/** Claude Code를 수행원으로 쓴다. sz 어댑터가 이것을 상속한다. */
+export class ClaudeAdapter implements WorkerAdapter {
+  readonly id: WorkerId = 'claude';
+
+  constructor(protected readonly opts: CliAdapterOptions = {}) {}
+
+  protected binId(): 'claude' | 'sz' {
+    return 'claude';
+  }
+
+  bin(): string {
+    return binFor(this.binId(), this.opts);
+  }
+
+  protected env(): NodeJS.ProcessEnv {
+    return { ...(this.opts.env ?? process.env), ...(this.opts.childEnv ?? {}) };
+  }
+
+  async probe(): Promise<AdapterProbe> {
+    const probe = await probeBin(this.bin(), this.opts.env ?? process.env);
+    return { available: probe.available, version: probe.version, detail: probe.detail };
+  }
+
+  /** claude -p <prompt> --output-format stream-json --verbose [--resume <sessionId>] [--model ...] [extraArgs] */
+  protected args(prompt: string, sessionId: string | null): string[] {
+    const model = this.opts.config?.model;
+    return [
+      '-p', prompt, '--output-format', 'stream-json', '--verbose',
+      ...(sessionId ? ['--resume', sessionId] : []),
+      ...(model ? ['--model', model] : []),
+      ...(this.opts.config?.extraArgs ?? []),
+    ];
+  }
+
+  protected firstPrompt(order: WorkerOrder): string {
+    return order.prompt;
+  }
+
+  /** 세션이 있으면 --resume + 지시문, 없으면 지시서 + 로그 꼬리 + 지시문으로 새 세션. */
+  protected steerPrompt(order: WorkerOrder, message: string, sessionId: string | null, logTail: string): string {
+    if (sessionId) return message;
+    return `${order.prompt}\n\n## 지금까지의 로그(꼬리)\n${logTail || '(없음)'}\n\n## 새 지시\n${message}`;
+  }
+
+  protected spec(order: WorkerOrder): CliWorkerSpec {
+    return {
+      worker: this.id,
+      bin: this.bin(),
+      order,
+      env: this.env(),
+      progressMs: this.opts.progressMs ?? 5000,
+      graceMs: this.opts.graceMs ?? 10000,
+      firstArgs: this.args(this.firstPrompt(order), null),
+      steerArgs: ({ message, sessionId, logTail }) => this.args(this.steerPrompt(order, message, sessionId, logTail), sessionId),
+      parseLine: parseClaudeLine,
+    };
+  }
+
+  async start(order: WorkerOrder): Promise<WorkerHandle> {
+    return CliWorkerHandle.start(this.spec(order));
+  }
+}

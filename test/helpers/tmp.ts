@@ -9,7 +9,7 @@ import { Orchestrator } from '../../src/orchestrator.js';
 import { reduce } from '../../src/orchestrator/reducer.js';
 import { MockButlerRunner, type MockQueues } from '../../src/runners/mock.js';
 import type {
-  ButlerPurpose, ButlerReport, Effect, GoalState, Limits, ReduceResult, WalterEvent, WorkerResult,
+  ButlerPurpose, ButlerReport, Effect, GoalState, Limits, ReduceResult, WalterEvent, WorkerOrder, WorkerResult,
 } from '../../src/types.js';
 import { DEFAULT_LIMITS } from '../../src/types.js';
 import { FakeClock } from '../../src/util/time.js';
@@ -159,3 +159,24 @@ export function ctxFor(state: GoalState, purpose: ButlerPurpose, extra: Partial<
     ...extra,
   };
 }
+
+// ── CLI 어댑터 테스트용 ──
+
+export function orderFor(workdir: string, runDir: string, worker: WorkerOrder['worker'] = 'claude', prompt = 'a.txt와 b.txt를 만들어라'): WorkerOrder {
+  return {
+    goalId: 'g-test', milestoneId: 'm1', attempt: 1, worker, reason: 'work', prompt, workdir,
+    briefPath: path.join(runDir, 'brief.md'), planPath: path.join(runDir, 'plan.md'), extraContextPaths: [],
+    maxMinutes: 30, steerMessages: [], runId: path.basename(runDir), runDir,
+  };
+}
+
+export async function until(cond: () => boolean, ms = 5000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error('조건을 기다리다 시간 초과');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+export const argvLog = (file: string): string[][] => fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string[]);
+

@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import test from 'node:test';
+import { CodexAdapter } from '../src/adapters/index.js';
+import type { CliWorkerHandle } from '../src/adapters/cliworker.js';
+import { parseCodexLine } from '../src/adapters/codex.js';
+import { isAlive } from '../src/util/proc.js';
+import { argvLog, fakeBin, gitRepo, orderFor, rm, tmpDir, until } from './helpers/tmp.js';
+
+function setup(extraArgs: string[], childEnv: Record<string, string> = {}) {
+  const root = tmpDir();
+  const repo = gitRepo(root);
+  const runDir = path.join(root, 'runs', 'r0001-m1-work');
+  const log = path.join(root, 'argv.log');
+  const adapter = new CodexAdapter({
+    config: { bin: fakeBin('fake-codex.mjs'), extraArgs },
+    env: { PATH: process.env.PATH ?? '' },
+    childEnv: { WALTER_ARGV_LOG: log, ...childEnv },
+    progressMs: 40, graceMs: 300,
+  });
+  return { root, repo, runDir, log, adapter };
+}
+
+test('codex 어댑터: probe는 codex --version을 읽는다', async () => {
+  const s = setup([]);
+  try {
+    assert.equal((await s.adapter.probe()).version, 'codex-cli 9.9.9 (fake)');
+    assert.equal((await new CodexAdapter({ config: { bin: path.join(s.root, 'nope') }, env: { PATH: '' } }).probe()).available, false);
+  } finally {
+    rm(s.root);
+  }
+});
+
+test('codex 어댑터(--json): 신형 item·구형 msg·JSON 아닌 줄이 섞여도 실패하지 않고 이벤트가 된다', async () => {
+  const s = setup(['--json']);
+  try {
+    const handle = await s.adapter.start(orderFor(s.repo, s.runDir, 'codex', 'c.txt를 만들어라')) as CliWorkerHandle;
+    const result = await handle.waitDone();
+    const events = handle.events(0).filter((e) => e.kind !== 'progress');
+    assert.deepEqual(events.map((e) => e.kind), ['init', 'tool', 'text', 'text', 'text', 'text', 'text', 'exit']);
+    assert.equal(handle.sessionId, 'th-fake-1');
+    assert.deepEqual(events[1], { kind: 'tool', at: events[1]?.at, name: 'exec', summary: 'npm test' });
+    const texts = events.filter((e) => e.kind === 'text').map((e) => (e.kind === 'text' ? e.text : ''));
+    assert.deepEqual(texts.slice(0, 3), ['[result] exit 0 tests 3 passed', '구형 형식의 메시지', 'JSON이 아닌 줄도 섞여 나온다']);
+    assert.ok(texts[3]?.includes('unknown.event'), '모르는 형식은 줄 전체를 text로');
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.finalMessage, '완료: codex 작업 끝');
+    assert.deepEqual(result.filesTouched, ['c.txt']);
+    assert.deepEqual(argvLog(s.log)[0], ['exec', 'c.txt를 만들어라', '--json']);
+  } finally {
+    rm(s.root);
+  }
+});
+
+test('codex 어댑터(텍스트 모드): 줄마다 text 이벤트가 되고 마지막 줄이 최종 보고다', async () => {
+  const s = setup([]);
+  try {
+    const handle = await s.adapter.start(orderFor(s.repo, s.runDir, 'codex'));
+    const result = await handle.waitDone();
+    const texts = handle.events(0).filter((e) => e.kind === 'text').map((e) => (e.kind === 'text' ? e.text : ''));
+    assert.deepEqual(texts, ['작업을 시작합니다', 'tests 3 passed', '완료: codex 작업 끝(텍스트)']);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.finalMessage, '완료: codex 작업 끝(텍스트)');
+    assert.equal(fs.readFileSync(path.join(s.runDir, 'stdout.jsonl'), 'utf8').split('\n').filter(Boolean).length, 3);
+  } finally {
+    rm(s.root);
+  }
+});
+
+test('codex 어댑터: steer는 새 프로세스로 다시 띄우고, 이전 로그 꼬리와 지시문이 프롬프트에 들어간다', async () => {
+  const s = setup(['--json'], { FAKE_HANG: '1' });
+  try {
+    const handle = await s.adapter.start(orderFor(s.repo, s.runDir, 'codex', 'c.txt를 만들어라')) as CliWorkerHandle;
+    await until(() => handle.events(0).some((e) => e.kind === 'text' && e.text.includes('unknown.event')));
+    const firstPid = handle.pid as number;
+    await handle.steer('테스트부터 고쳐라');
+    assert.equal(isAlive(firstPid), false);
+    const result = await handle.waitDone();
+    const calls = argvLog(s.log);
+    assert.equal(calls.length, 2);
+    const prompt = calls[1]?.[1] ?? '';
+    assert.ok(!calls[1]?.includes('--resume'), 'codex에는 --resume을 쓰지 않는다');
+    assert.ok(prompt.startsWith('c.txt를 만들어라'));
+    assert.match(prompt, /## 지금까지의 로그\(꼬리\)\n[\s\S]*\[result\] exit 0 tests 3 passed/);
+    assert.match(prompt, /## 새 지시\n테스트부터 고쳐라$/);
+    assert.equal(result.finalMessage, '완료: 새 지시대로 끝냈습니다');
+    assert.deepEqual(handle.signals, ['SIGTERM']);
+    assert.equal(result.aborted, false);
+  } finally {
+    rm(s.root);
+  }
+});
+
+test('codex 파서: 오류 줄은 error 이벤트, task_complete는 최종 보고', () => {
+  assert.deepEqual(parseCodexLine(JSON.stringify({ type: 'error', message: 'rate limit' }), 't').events, [{ kind: 'error', at: 't', message: 'rate limit' }]);
+  assert.deepEqual(parseCodexLine(JSON.stringify({ id: '1', msg: { type: 'exec_command_begin', command: ['npm', 'test'] } }), 't').events, [{ kind: 'tool', at: 't', name: 'exec', summary: 'npm test' }]);
+  assert.equal(parseCodexLine(JSON.stringify({ id: '2', msg: { type: 'task_complete', last_agent_message: '끝' } }), 't').finalMessage, '끝');
+  assert.deepEqual(parseCodexLine('평범한 줄', 't').events, [{ kind: 'text', at: 't', text: '평범한 줄' }]);
+});

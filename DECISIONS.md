@@ -23,3 +23,10 @@
 - 관제 후 `KEEP`이면 정체 카운트를 0으로 되돌린다 — 그러지 않으면 매 poll마다 3번 집사를 부른다 — 진짜 정체면 6 poll 뒤에 다시 묻는다.
 - `events.jsonl` 한 줄에 `effects`도 같이 적는다 — 리듀서가 무엇을 시켰는지 감사할 수 있게(§14.6이 startWorker 횟수를 여기서 센다). 재생에는 쓰지 않는다.
 - mock 집사 백엔드(`--worker mock`만 줬을 때 기본)는 `test/fixtures/scenarios/*.json`의 고정 응답을 재생하고 소비 위치를 목표 폴더에 남긴다 — 프로세스를 넘어(approve/resume/retro) 이어지게 하려고 — 판단하지 않는 스크립트라 요청문과 무관한 내용이 나온다.
+
+## M2
+- `adapters/cliworker.ts`(자식 프로세스 핸들)를 디렉터리 표에 추가했다 — claude·codex·sz가 spawn·tee·STEER 재시작·SIGTERM→SIGKILL·git 관찰을 똑같이 쓴다 — 어댑터 파일은 argv와 줄 파서만 가진다.
+- 수행원·집사의 권한 플래그는 코드에 박지 않고, `walter init`(또는 첫 `run`)이 설치된 CLI의 `--help`에 실제로 있는 것만 `.walter/config.json`의 `extraArgs`에 적는다: claude 수행원 `--permission-mode acceptEdits`, codex 수행원 `--json --sandbox workspace-write`, 집사 claude `--tools ""`, 집사 codex `--sandbox read-only` — 권한 없이 띄운 수행원은 파일을 못 쓰고, 플래그 이름은 버전마다 달라질 수 있다(§18-11) — 기본값이 주인 마음과 다르면 config를 고쳐야 한다. 셸 명령(커밋·테스트 실행) 권한은 주인의 Claude Code 설정을 따른다.
+- 집사 두뇌 호출은 시스템 프롬프트를 사용자 메시지 앞에 붙여 한 프롬프트로 보낸다(`--append-system-prompt`를 쓰지 않는다) — claude·codex의 플래그 차이를 없애려고(§9.2가 허용) — CLI 기본 시스템 프롬프트 위에 얹히므로 모델이 자기 기본 성격을 완전히 버리지는 않는다.
+- stderr 줄은 `error`가 아니라 `[stderr]` 붙은 `text` 이벤트로 남긴다 — CLI들이 경고를 stderr로 내는데(codex의 PATH 경고 등) 이를 오류 반복으로 세면 3번 집사가 헛짚는다 — 진짜 오류가 stderr로만 나오면 오류 서명 경보가 늦다.
+- STEER는 이미 끝난 수행원에게는 다시 띄우지 않는다(로그에 "전달하지 못함"만 남긴다) — 끝난 결과는 레드팀·문지기가 보면 된다 — 지시는 `steerMessages`에 남아 다음 재작업 지시서에 들어간다.

@@ -5,3 +5,5 @@ import './butlers.parse.test.js';
 import './arbiter.test.js';
 import './monitor.test.js';
 import './e2e-happy.test.js';
+import './adapter-claude.test.js';
+import './adapter-codex.test.js';

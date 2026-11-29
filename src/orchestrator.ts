@@ -1,12 +1,14 @@
 import * as path from 'node:path';
-import { resolveAdapter } from './adapters/index.js';
+import * as fs from 'node:fs';
+import { binFor, detectConfig, resolveAdapter, type Detectable } from './adapters/index.js';
 import { fixturesDir } from './adapters/mock.js';
 import { Engine, exitCodeFor } from './orchestrator/engine.js';
 import type { EngineDeps } from './orchestrator/effects.js';
 import { butlerTag, renderQuestionCard, tag } from './report.js';
+import { CliButlerRunner } from './runners/cli.js';
 import { MockButlerRunner, loadMockScenario } from './runners/mock.js';
 import type { ButlerRunner } from './runners/types.js';
-import { Store } from './store.js';
+import { DEFAULT_CONFIG, Store } from './store.js';
 import type {
   ButlerBackend, EventLine, GoalState, Limits, OwnerQuestion, WalterConfig, WorkerAdapter, WorkerId,
 } from './types.js';
@@ -79,20 +81,27 @@ export class Orchestrator {
     return adapter;
   }
 
-  private runnerFor(backend: ButlerBackend, goalId: string): ButlerRunner {
+  private runnerFor(backend: ButlerBackend, goalId: string, config: WalterConfig, workdir: string): ButlerRunner {
     if (this.opts.runner) return this.opts.runner;
     if (backend === 'mock') {
       const scenario = this.env.WALTER_MOCK_SCENARIO ?? 'demo';
       return new MockButlerRunner(loadMockScenario(scenario, fixturesDir()), this.store.goalFile(goalId, 'mock-cursor.json'));
     }
-    throw new UsageError(`집사 백엔드 '${backend}'는 아직 연결되지 않았습니다`);
+    return new CliButlerRunner({
+      backend,
+      bin: binFor(backend, { env: this.env, config: config.adapters[backend] }),
+      model: config.butler.model,
+      extraArgs: config.butler.extraArgs,
+      cwd: fs.existsSync(workdir) ? workdir : this.store.repoPath,
+      env: this.env,
+    });
   }
 
-  private build(state: GoalState | null, goalId: string, backend: ButlerBackend, workers: WorkerId[]): Engine {
+  private build(state: GoalState | null, goalId: string, backend: ButlerBackend, workers: WorkerId[], workdir: string): Engine {
     const config = this.store.loadConfig();
     const deps: EngineDeps = {
       store: this.store,
-      runner: this.runnerFor(backend, goalId),
+      runner: this.runnerFor(backend, goalId, config, workdir),
       adapterFor: (id) => this.adapterFor(id, config, workers),
       clock: this.clock,
       out: this.out,
@@ -100,6 +109,13 @@ export class Orchestrator {
     };
     this.engine = new Engine(deps, state);
     return this.engine;
+  }
+
+  /** .walter/가 없으면 만든다. 실제 CLI를 쓸 때만 --help를 읽어 기본 플래그를 정한다(mock만 쓰면 아무것도 부르지 않는다). */
+  async ensureInit(which: Detectable[]): Promise<{ created: string[]; notes: string[] }> {
+    if (this.store.exists()) return { created: [], notes: [] };
+    const detected = which.length > 0 ? await detectConfig(DEFAULT_CONFIG, this.env, which) : { config: DEFAULT_CONFIG, notes: [] };
+    return { created: this.store.init(detected.config), notes: detected.notes };
   }
 
   /** 잠금을 쥐고 실행하고, 끝나면(예외 포함) 수행원을 정리하고 잠금을 푼다. */
@@ -132,7 +148,10 @@ export class Orchestrator {
     if (!request.trim()) throw new UsageError('요청문이 비어 있습니다');
     const workers = o.workers ?? DEFAULT_WORKERS;
     for (const id of workers) if (!ALL_WORKERS.includes(id)) throw new UsageError(`모르는 수행원: ${id} (sz, claude, codex, mock 중에서)`);
-    this.store.init();
+    const real = workers.filter((id): id is 'sz' | 'claude' | 'codex' => id !== 'mock');
+    const wantsRealButler = o.backend ? o.backend !== 'mock' : real.length > 0;
+    const init = await this.ensureInit(this.opts.runner ? real : [...real, ...(wantsRealButler ? ['butler' as const] : [])]);
+    for (const note of init.notes) this.out(`${tag('init')}${note}`);
     excludeWalterDir(this.store.repoPath);
     const config = this.store.loadConfig();
     const repo = repoSnapshot(this.store.repoPath);
@@ -154,7 +173,7 @@ export class Orchestrator {
     return this.locked(goalId, async () => {
       const where = space.branch ? `worktree ${path.relative(this.store.repoPath, space.workdir) || '.'} · branch ${space.branch}` : space.note;
       this.out(`${tag('init')}goal ${goalId} · ${where}`);
-      const engine = this.build(null, goalId, backend, workers);
+      const engine = this.build(null, goalId, backend, workers, space.workdir);
       const code = await engine.run([{
         type: 'GOAL_CREATED', at: at.toISOString(), goalId, request, repoPath: this.store.repoPath,
         workdir: space.workdir, branch: space.branch, limits, workers, backend, dryRun: o.dryRun ?? false, attachments: o.attach ?? [],
@@ -176,7 +195,7 @@ export class Orchestrator {
         return { code: 3, state };
       }
       this.out(`${tag('resume')}goal ${id} · ${state.phase}에서 이어 갑니다`);
-      const engine = this.build(state, id, state.butlerBackend, state.workers);
+      const engine = this.build(state, id, state.butlerBackend, state.workers, state.workdir);
       const code = await engine.run([{ type: 'OWNER_RESUME', at: this.now() }]);
       return { code, state: engine.state as GoalState };
     });
@@ -209,7 +228,7 @@ export class Orchestrator {
       }
       const chosen = choiceId ?? question.defaultOptionId;
       this.store.answerQuestion(id, questionId, chosen, note);
-      const engine = this.build(state, id, state.butlerBackend, state.workers);
+      const engine = this.build(state, id, state.butlerBackend, state.workers, state.workdir);
       await engine.dispatch({ type: 'OWNER_ANSWERED', at: this.now(), questionId, choiceId: chosen, note }, !o.resume);
       const after = engine.state as GoalState;
       if (after.phase === 'AWAITING_OWNER') {
@@ -245,7 +264,7 @@ export class Orchestrator {
       const state = this.load(id);
       if (state.phase !== 'DONE') throw new UsageError(`피드백은 끝난 목표에만 붙일 수 있습니다 (지금 ${state.phase})`);
       this.out(`${butlerTag('retro')}피드백 접수: ${text}`);
-      const engine = this.build(state, id, state.butlerBackend, state.workers);
+      const engine = this.build(state, id, state.butlerBackend, state.workers, state.workdir);
       const code = await engine.run([{ type: 'OWNER_FEEDBACK', at: this.now(), text }]);
       return { code, state: engine.state as GoalState };
     });
