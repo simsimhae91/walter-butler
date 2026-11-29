@@ -1,0 +1,36 @@
+{
+  "intent": [
+    "brief"
+  ],
+  "strategy": [
+    "plan"
+  ],
+  "redteam": [
+    "redteam-pre-warn",
+    "redteam-post-pass",
+    "redteam-post-pass",
+    "redteam-post-pass",
+    "redteam-post-pass"
+  ],
+  "arbiter": [
+    "arbiter-proceed-with-changes"
+  ],
+  "monitor": [
+    "monitor-keep",
+    "monitor-keep",
+    "monitor-keep",
+    "monitor-keep",
+    "monitor-keep",
+    "monitor-keep"
+  ],
+  "gate": [
+    "gate-pass-m1",
+    "gate-pass-m2"
+  ],
+  "retro": [
+    "retro",
+    "retro-feedback",
+    "retro-feedback",
+    "retro-feedback"
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "action": "KEEP",
+  "reason": "커밋과 로그가 이어지고 있고 브리프 범위 안이다",
+  "evidence": [],
+  "steerMessage": null
+}

@@ -1,0 +1,23 @@
+[
+  {
+    "emit": "{{milestoneId}} 시작 ({{reason}}, 시도 {{attempt}})",
+    "sleepMs": 1500
+  },
+  {
+    "write": {
+      "path": "out/{{milestoneId}}-{{attempt}}.txt",
+      "content": "{{runId}}\n"
+    },
+    "sleepMs": 1500
+  },
+  {
+    "commit": "chore: {{milestoneId}} {{reason}} {{attempt}}",
+    "sleepMs": 1500
+  },
+  {
+    "emit": "{{milestoneId}} 끝"
+  },
+  {
+    "exit": 0
+  }
+]

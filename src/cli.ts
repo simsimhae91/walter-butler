@@ -3,7 +3,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { Orchestrator, UsageError } from './orchestrator.js';
 import { Store } from './store.js';
+import type { ButlerBackend, WorkerId } from './types.js';
+import { LockedError } from './util/fsx.js';
 import { excludeWalterDir, isRepoRoot } from './util/diff.js';
 import { captureSync, probeBin } from './util/proc.js';
 
@@ -14,16 +17,11 @@ export interface CliIO {
   cwd: string;
 }
 
-export class UsageError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'UsageError';
-  }
-}
-
 const USAGE = `walter — 7인 집사 오케스트레이터 (로컬 전용)
 
   walter init    [--repo path]
+  walter run     <요청문> [--repo path] [--worker sz,claude,codex,mock] [--backend claude|codex|mock]
+                 [--dry-run] [--max-hours N] [--allow-dirty] [--attach 파일]...
   walter doctor  [--repo path]
 
 종료 코드: 0 완료 · 3 주인 결정 대기 · 4 중단/차단 · 2 사용법·IO·복구 오류`;
@@ -76,6 +74,47 @@ async function cmdDoctor(repoPath: string, io: CliIO): Promise<number> {
   return 0;
 }
 
+/** 지금 돌고 있는 오케스트레이터. SIGINT/SIGTERM에서 수행원을 정리할 때 쓴다. */
+let active: Orchestrator | null = null;
+
+function orchestrator(repoPath: string, io: CliIO): Orchestrator {
+  active = new Orchestrator({ repoPath, out: io.out, env: io.env });
+  return active;
+}
+
+async function cmdRun(rest: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: rest,
+    allowPositionals: true,
+    options: {
+      repo: { type: 'string' },
+      worker: { type: 'string' },
+      backend: { type: 'string' },
+      'dry-run': { type: 'boolean' },
+      'max-hours': { type: 'string' },
+      'allow-dirty': { type: 'boolean' },
+      attach: { type: 'string', multiple: true },
+    },
+  });
+  const request = positionals.join(' ').trim();
+  if (!request) throw new UsageError('요청문이 필요합니다: walter run "<요청문>"');
+  const maxHours = values['max-hours'] === undefined ? undefined : Number(values['max-hours']);
+  if (maxHours !== undefined && !(maxHours > 0)) throw new UsageError(`--max-hours는 0보다 큰 숫자여야 합니다 (${values['max-hours']})`);
+  if (values.backend !== undefined && !['claude', 'codex', 'mock'].includes(values.backend)) {
+    throw new UsageError(`--backend는 claude, codex, mock 중 하나여야 합니다 (${values.backend})`);
+  }
+  const workers = values.worker?.split(',').map((w) => w.trim()).filter(Boolean) as WorkerId[] | undefined;
+  const { code } = await orchestrator(resolveRepo(values.repo, io), io).start(request, {
+    ...(workers ? { workers } : {}),
+    ...(values.backend ? { backend: values.backend as ButlerBackend } : {}),
+    ...(maxHours !== undefined ? { maxHours } : {}),
+    dryRun: values['dry-run'] ?? false,
+    allowDirty: values['allow-dirty'] ?? false,
+    attach: values.attach ?? [],
+  });
+  return code;
+}
+
 export async function main(argv: string[], partial: Partial<CliIO> = {}): Promise<number> {
   const io: CliIO = {
     out: partial.out ?? ((line) => process.stdout.write(`${line}\n`)),
@@ -90,6 +129,8 @@ export async function main(argv: string[], partial: Partial<CliIO> = {}): Promis
         const { values } = parseArgs({ args: rest, options: { repo: { type: 'string' } }, allowPositionals: false });
         return await cmdInit(resolveRepo(values.repo, io), io);
       }
+      case 'run':
+        return await cmdRun(rest, io);
       case 'doctor': {
         const { values } = parseArgs({ args: rest, options: { repo: { type: 'string' } }, allowPositionals: false });
         return await cmdDoctor(resolveRepo(values.repo, io), io);
@@ -107,7 +148,9 @@ export async function main(argv: string[], partial: Partial<CliIO> = {}): Promis
     const error = err as Error & { code?: string };
     if (error instanceof UsageError || error.code?.startsWith('ERR_PARSE_ARGS')) {
       io.err(`사용법 오류: ${error.message}`);
-      io.err(USAGE);
+      if (error.code?.startsWith('ERR_PARSE_ARGS')) io.err(USAGE);
+    } else if (error instanceof LockedError) {
+      io.err(`오류: ${error.message}. 그 실행이 끝난 뒤 다시 시도하세요.`);
     } else {
       io.err(`오류: ${error.message}`);
     }
@@ -126,5 +169,11 @@ function invokedDirectly(): boolean {
 }
 
 if (invokedDirectly()) {
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(signal, () => {
+      // 띄워 둔 수행원을 남기지 않는다. 상태는 파일에 있으니 walter resume으로 이어 갈 수 있다.
+      void (active?.shutdown() ?? Promise.resolve()).finally(() => process.exit(130));
+    });
+  }
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; });
 }

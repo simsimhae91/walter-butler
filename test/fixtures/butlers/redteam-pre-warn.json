@@ -1,0 +1,15 @@
+{
+  "verdict": "WARN",
+  "target": "pre",
+  "findings": [
+    {
+      "id": "f1",
+      "severity": "medium",
+      "claim": "c2는 테스트가 0개여도 통과로 보일 수 있다",
+      "evidence": "계획 m1 완료 조건 'node --test가 통과한다' — node --test는 테스트 파일이 없어도 종료 코드 0",
+      "ifIgnored": "테스트 없이 m1이 통과하고, 마감 때 c2를 다시 확인하느라 재작업한다",
+      "fix": "m1 완료 조건을 'node --test 출력에 tests 2 이상, fail 0'으로 바꾼다"
+    }
+  ],
+  "summary": "진행은 가능하지만 c2 검증이 느슨하다."
+}

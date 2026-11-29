@@ -1,0 +1,23 @@
+{
+  "verdict": "BLOCK",
+  "target": "pre",
+  "findings": [
+    {
+      "id": "f1",
+      "severity": "high",
+      "claim": "c1을 검증할 실행 단계가 계획 어디에도 없다",
+      "evidence": "계획 m1·m2 완료 조건에 'node todo.mjs add' 실행이 없음 (브리프 c1 howToCheck와 불일치)",
+      "ifIgnored": "코드는 생기지만 c1은 끝까지 '확인 불가'로 남는다",
+      "fix": "m2 완료 조건에 c1의 명령 실행과 출력 기록을 넣는다"
+    },
+    {
+      "id": "f2",
+      "severity": "medium",
+      "claim": "done 명령은 요청에 없는 확장일 수 있다",
+      "evidence": "요청 원문 '간단한 할 일 앱 CLI' — 완료 처리는 가정(assumptions 2번)",
+      "ifIgnored": "주인이 원치 않는 기능에 마일스톤 시간을 쓴다",
+      "fix": "done을 빼거나 주인에게 확인한다"
+    }
+  ],
+  "summary": "c1을 구조적으로 확인할 수 없는 계획이다."
+}

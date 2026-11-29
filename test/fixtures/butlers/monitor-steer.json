@@ -1,0 +1,8 @@
+{
+  "action": "STEER",
+  "reason": "웹 화면을 만들기 시작했다(nonGoals)",
+  "evidence": [
+    "로그: 'index.html 생성'"
+  ],
+  "steerMessage": "웹 화면 작업을 멈춰라. todo.mjs CLI와 테스트만 끝내라."
+}

@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import test from 'node:test';
+import { main } from '../src/cli.js';
+import { START, fx, gitRepo, harness, rm, sh, tmpDir } from './helpers/tmp.js';
+
+const HAPPY = () => ({
+  intent: [fx('brief')],
+  strategy: [fx('plan')],
+  redteam: [fx('redteam-pre-pass'), fx('redteam-post-pass'), fx('redteam-post-pass')],
+  gate: [fx('gate-pass-m1'), fx('gate-pass-m2')],
+  retro: [fx('retro')],
+});
+
+test('e2e 정상 완주: 질문 없음 → 마일스톤 2개 → 게이트 2회 통과 → 회고 → DONE', async () => {
+  const h = harness(HAPPY());
+  try {
+    const mainHead = sh(h.repo, 'git', ['rev-parse', 'main']);
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0);
+    assert.equal(state.phase, 'DONE');
+    assert.equal(state.completed.length, 2);
+
+    // REPORT.md에 두 마일스톤의 증거가 있다
+    const report = fs.readFileSync(state.reportPath, 'utf8');
+    assert.match(report, /— DONE/);
+    assert.match(report, /m1\.d1: 변경 파일 src\/store\.mjs/);
+    assert.match(report, /c1: 실행 로그 `1\. \[ \] 우유`/);
+    assert.match(report, /runs\/r\d{4}-m1-work\/result\.json/);
+    assert.match(report, /runs\/r\d{4}-m2-work\/result\.json/);
+    assert.match(report, /## 회고/);
+
+    // events.jsonl에 startWorker 2회, retro 호출 1회
+    const effects = h.events(state).flatMap((line) => line.effects ?? []);
+    assert.equal(effects.filter((e) => e.kind === 'startWorker').length, 2);
+    assert.equal(h.runner.callsFor('retro').length, 1);
+    assert.equal(h.adapter.starts.length, 2);
+    assert.deepEqual(h.adapter.starts.map((o) => [o.milestoneId, o.attempt, o.reason]), [['m1', 1, 'work'], ['m2', 1, 'work']]);
+    assert.deepEqual(h.events(state).map((line) => line.seq), h.events(state).map((_, i) => i + 1));
+
+    // 작업은 walter/<goalId> 브랜치의 worktree에서만. 원래 브랜치와 작업 폴더 밖은 그대로다
+    assert.equal(state.branch, `walter/${state.goalId}`);
+    assert.equal(sh(h.repo, 'git', ['rev-parse', 'main']), mainHead);
+    assert.equal(sh(h.repo, 'git', ['rev-list', '--count', `main..${state.branch}`]), '2');
+    assert.equal(sh(h.repo, 'git', ['status', '--porcelain']), '');
+    assert.deepEqual(fs.readdirSync(h.root), ['repo'], '작업 폴더 밖에 파일을 만들지 않는다');
+    assert.ok(fs.existsSync(path.join(state.workdir, 'todo.mjs')));
+    assert.ok(!fs.existsSync(path.join(h.repo, 'todo.mjs')));
+
+    // 수행원 지시서에 브리프의 금지 사항과 작업 규칙이 옮겨져 있다
+    const order = h.adapter.starts[0]?.prompt ?? '';
+    assert.match(order, /## 다음은 하지 말 것\n- 웹 화면/);
+    assert.match(order, /reset --hard, clean -fd, push --force, 브랜치 삭제 금지/);
+    assert.ok(fs.existsSync(path.join(h.goalDir(state), 'runs', h.adapter.starts[0]?.runId ?? '', 'order.md')));
+
+    // 진행 출력은 한 줄씩, 집사 번호가 붙는다
+    assert.ok(h.out.some((line) => line.startsWith('[1 intent]') && line.includes('완료 기준 2개')));
+    assert.ok(h.out.some((line) => line.startsWith('[6 gate]') && line.includes('PASS')));
+    assert.ok(h.out.some((line) => line.startsWith('[done]')));
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('모든 집사 호출에 주인 프로파일과 브리프가 인라인된다(집사는 파일을 읽지 않는다)', async () => {
+  const h = harness(HAPPY());
+  try {
+    await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.match(h.runner.callsFor('intent')[0]?.userMessage ?? '', /결과 보고는 결론부터, 근거는 그다음\./);
+    assert.match(h.runner.callsFor('intent')[0]?.userMessage ?? '', /mock: 설치됨/);
+    assert.match(h.runner.callsFor('strategy')[0]?.userMessage ?? '', /c1: `node todo\.mjs add 우유`/);
+    const gateCall = h.runner.callsFor('gate')[1]?.userMessage ?? '';
+    assert.match(gateCall, /m2\.d1: todo\.mjs가 add·list·done 명령을 받는다/);
+    assert.match(gateCall, /c2: /);
+    assert.match(gateCall, /검증: node --test → tests 2, pass 2, fail 0/);
+    assert.match(gateCall, /변경 파일 \(3개\)/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('git 저장소가 아니면 제자리에서 작업하고 커밋 없이도 완주한다', async () => {
+  const h = harness(HAPPY(), { git: false });
+  try {
+    const { code, state } = await h.orch.start('간단한 할 일 앱 CLI를 만들어줘', START);
+    assert.equal(code, 0);
+    assert.equal(state.branch, null);
+    assert.equal(state.workdir, h.repo);
+    assert.ok(fs.existsSync(path.join(h.repo, 'todo.mjs')));
+    assert.deepEqual(state.completed.map((c) => c.commits.length), [0, 0]);
+    assert.match(fs.readFileSync(state.reportPath, 'utf8'), /git 브랜치 없음/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('작업 트리가 더러우면 시작을 거부하고 --allow-dirty를 요구한다', async () => {
+  const h = harness(HAPPY());
+  try {
+    fs.writeFileSync(path.join(h.repo, 'wip.txt'), '작업 중\n');
+    await assert.rejects(() => h.orch.start('요청', START), /--allow-dirty/);
+    assert.equal(h.runner.calls.length, 0);
+    const { code } = await h.orch.start('요청', { ...START, allowDirty: true });
+    assert.equal(code, 0);
+    assert.equal(fs.readFileSync(path.join(h.repo, 'wip.txt'), 'utf8'), '작업 중\n');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('CLI: walter run --worker mock 한 번으로 DONE까지 가고 REPORT.md가 생긴다', async () => {
+  const root = tmpDir();
+  try {
+    const repo = gitRepo(root);
+    const out: string[] = [];
+    const io = { out: (line: string) => out.push(line), err: (line: string) => out.push(`ERR ${line}`), env: { PATH: process.env.PATH ?? '', WALTER_MOCK_SCENARIO: 'demo' }, cwd: repo };
+    const code = await main(['run', '간단한 할 일 앱 CLI를 만들어줘', '--worker', 'mock'], io);
+    assert.equal(code, 0, out.join('\n'));
+    const goals = fs.readdirSync(path.join(repo, '.walter', 'goals'));
+    assert.equal(goals.length, 1);
+    const report = fs.readFileSync(path.join(repo, '.walter', 'goals', goals[0] ?? '', 'REPORT.md'), 'utf8');
+    assert.match(report, /— DONE/);
+    assert.match(report, /중재: pre WARN → PROCEED_WITH_CHANGES/);
+    assert.ok(out.some((line) => line.startsWith('[5 arbiter]')));
+    assert.equal(await main(['run'], io), 2, '요청문이 없으면 사용법 오류');
+    assert.equal(await main(['run', '요청', '--worker', 'gpt'], io), 2);
+  } finally {
+    rm(root);
+  }
+});

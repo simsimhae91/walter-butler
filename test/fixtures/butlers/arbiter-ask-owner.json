@@ -1,0 +1,37 @@
+{
+  "ruling": "ASK_OWNER",
+  "basis": "c1 검증 누락은 고치면 되지만, done 명령을 넣을지는 범위에 대한 주인의 판단이다.",
+  "changes": [],
+  "question": {
+    "question": "계획을 레드팀 지적대로 줄일까요?",
+    "why": "이 결정 없이는 1번 마일스톤의 범위를 정할 수 없습니다.",
+    "options": [
+      {
+        "label": "레드팀안 반영",
+        "consequence": "done 명령을 빼고 c1 검증을 넣습니다. 검증 가능해지고, 완료 처리 기능은 다음 판으로 미룹니다."
+      },
+      {
+        "label": "원안 유지",
+        "consequence": "기능은 다 들어가지만 c1은 '확인 불가'로 남을 수 있습니다."
+      },
+      {
+        "label": "중단",
+        "consequence": "지금까지의 산출물만 남기고 멈춥니다."
+      }
+    ],
+    "defaultOptionId": null,
+    "evidence": [
+      "redteam f1 (브리프 c1을 검증할 단계가 없음)",
+      "redteam f2 (done은 요청에 없는 가정)"
+    ]
+  },
+  "conflicts": [
+    {
+      "between": [
+        "redteam",
+        "strategy"
+      ],
+      "summary": "레드팀은 검증이 느슨하다고 보고, 계획은 그대로 진행하려 한다"
+    }
+  ]
+}

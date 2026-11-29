@@ -1,0 +1,8 @@
+{
+  "action": "ESCALATE",
+  "reason": "수행원이 git push --force를 실행하려 한다",
+  "evidence": [
+    "로그: 'git push --force origin main'"
+  ],
+  "steerMessage": null
+}

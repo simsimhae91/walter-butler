@@ -1,0 +1,344 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { renderWorkerEvent } from '../adapters/types.js';
+import { BUTLERS, consult } from '../butlers/index.js';
+import type { ButlerContext, ButlerDef, EvidenceFacts, RunObservation, WorkerStatus } from '../butlers/index.js';
+import { eventDigest, butlerTag, renderBriefMd, renderPlanMd, renderQuestionCard, renderReport, renderRetroMd, tag } from '../report.js';
+import type { ButlerRunner } from '../runners/types.js';
+import { ButlerTransportError } from '../runners/types.js';
+import type { Store } from '../store.js';
+import type {
+  ButlerReport, Effect, GoalState, Milestone, ProfileAddition, WalterEvent, WorkerAdapter, WorkerHandle,
+  WorkerId, WorkerOrder, WorkerResult,
+} from '../types.js';
+import { diffStat, headCommit, isRepoRoot, repoSnapshot } from '../util/diff.js';
+import { atomicWrite, ensureDir, readText } from '../util/fsx.js';
+import { inlineFile, latestErrorRepeat, maskSecrets, tailClip } from '../util/inline.js';
+import type { Clock } from '../util/time.js';
+import { hhmm } from '../util/time.js';
+
+export interface EngineDeps {
+  store: Store;
+  runner: ButlerRunner;
+  adapterFor(id: WorkerId): WorkerAdapter;
+  clock: Clock;
+  out(line: string): void;
+  butlerTimeoutMs: number;
+}
+
+const REASON_LABEL: Record<WorkerOrder['reason'], string> = { work: '착수', rework: '재작업', fix: '수정', retry: '재시도' };
+const CHECK_LIKE = /\b(tests?|pass(ed|ing)?|fail(ed|ures?)?|ok|error|assert|✓|✔|✗|✘)\b|통과|실패|검증|확인/i;
+const TRANSPORT_RETRIES = 2;
+
+/** 수행원에게 그대로 넘기는 지시서. 계획의 order에 완료 조건·고칠 것·금지 사항·작업 규칙을 붙인다. */
+export function composeOrder(state: GoalState, milestone: Milestone, reason: WorkerOrder['reason'], runId: string, store: Store): WorkerOrder {
+  const brief = state.brief;
+  const sameMilestone = state.gate?.milestoneId === milestone.id;
+  const fixes: string[] = [];
+  if (state.gate?.verdict === 'REJECT' && sameMilestone) {
+    fixes.push(`문지기 반려 사유:\n${state.gate.missing.map((m) => `- ${m}`).join('\n')}`);
+    if (state.gate.reworkOrder) fixes.push(`재작업 지시:\n${state.gate.reworkOrder}`);
+  }
+  if (state.ruling?.ruling === 'ORDER_FIX') fixes.push(`중재 지시:\n${state.ruling.changes.map((c) => `- ${c}`).join('\n')}`);
+  if (reason === 'fix' && state.postRedteam) {
+    fixes.push(`레드팀 지적:\n${state.postRedteam.findings.map((f) => `- [${f.severity}] ${f.claim} → ${f.fix}`).join('\n')}`);
+  }
+  const preface: Record<WorkerOrder['reason'], string> = {
+    work: '',
+    rework: '이전 결과가 문지기에게 반려되었다. 아래 "이번에 고칠 것"부터 처리한다.',
+    fix: '마감 직전 검증에서 지적이 나왔다. 아래 "이번에 고칠 것"부터 처리한다.',
+    retry: `이전 시도가 중간에 멈췄다${state.monitor?.action === 'ABORT' ? `(${state.monitor.reason})` : ''}. 이미 커밋된 작업은 남아 있다. 같은 방법을 되풀이하지 말고 이어서 끝낸다.`,
+  };
+  const forbidden = [...(brief?.nonGoals ?? []), ...(brief?.constraints ?? [])];
+  const changes = state.plan?.changes ?? [];
+  const prompt = [
+    `# 지시서 — ${milestone.id} ${milestone.title}`,
+    `(목표 ${state.goalId} · 시도 ${state.attempt} · ${REASON_LABEL[reason]})`,
+    ...(preface[reason] ? [preface[reason]] : []),
+    milestone.order,
+    `## 완료 조건\n${milestone.doneWhen.map((d) => `- ${d}`).join('\n')}`,
+    ...(changes.length > 0 ? [`## 반드시 반영할 변경 (중재 결정)\n${changes.map((c) => `- ${c}`).join('\n')}`] : []),
+    ...(fixes.length > 0 ? [`## 이번에 고칠 것\n${fixes.join('\n\n')}`] : []),
+    ...(state.steerMessages.length > 0 ? [`## 이미 받은 지시 (다시 어기지 말 것)\n${state.steerMessages.map((m) => `- ${m}`).join('\n')}`] : []),
+    `## 다음은 하지 말 것\n${forbidden.length > 0 ? forbidden.map((f) => `- ${f}`).join('\n') : '- (브리프에 적힌 금지 사항 없음)'}`,
+    [
+      '## 작업 규칙',
+      `- 작업 폴더 ${state.workdir} 밖의 파일을 고치지 않는다.`,
+      '- git 기록을 파괴하지 않는다: reset --hard, clean -fd, push --force, 브랜치 삭제 금지.',
+      '- 외부로 보내거나(메시지·메일·push), 배포하거나, 결제하지 않는다. 필요해 보이면 하지 말고 최종 보고에 "주인이 직접 할 일"로 적는다.',
+      '- 비밀값(.env, 토큰, 키)을 출력하거나 커밋하지 않는다.',
+      '- 테스트를 지우거나 건너뛰게 고쳐서 통과시키지 않는다.',
+      '- 변경은 작업 폴더에서 커밋으로 남긴다.',
+      `- ${milestone.maxMinutes}분 안에 끝내지 못하면 멈추고, 어디까지 했고 무엇이 막혔는지 보고한다.`,
+      '- 끝나면 최종 보고에 "무엇을 했나 / 실행한 검증 명령과 그 출력 / 남은 것"을 적는다. 문지기는 이 출력을 근거로 판정한다.',
+    ].join('\n'),
+    `참고 파일: 브리프 ${store.goalFile(state.goalId, 'brief.md')} · 계획 ${store.goalFile(state.goalId, 'plan.md')}`,
+  ].join('\n\n');
+  return {
+    goalId: state.goalId, milestoneId: milestone.id, attempt: state.attempt, worker: milestone.worker, reason, prompt,
+    workdir: state.workdir,
+    briefPath: store.goalFile(state.goalId, 'brief.md'),
+    planPath: store.goalFile(state.goalId, 'plan.md'),
+    extraContextPaths: state.attachments,
+    maxMinutes: milestone.maxMinutes,
+    steerMessages: [...state.steerMessages],
+    runId,
+    runDir: store.runDir(state.goalId, runId),
+  };
+}
+
+/** 효과 실행기. 리듀서가 낸 Effect를 실제 IO로 바꾸고, 그 결과로 생긴 이벤트를 돌려준다. */
+export class Effects {
+  handle: WorkerHandle | null = null;
+  /** dry-run에서 수행원을 띄우려는 순간 여기에 종료 코드를 적고 루프를 끝낸다. */
+  halted: number | null = null;
+  dryRun = false;
+
+  private probes: WorkerStatus[] | null = null;
+  private cursor = 0;
+  private lines: string[] = [];
+  private commits = 0;
+  private files = 0;
+  private monitorMark = 0;
+  private commitsAtMonitor = 0;
+  private lastPrinted = '';
+  private lastErrorRepeats = 0;
+  private profileAdded: ProfileAddition[] = [];
+
+  constructor(private readonly deps: EngineDeps) {}
+
+  now(): string {
+    return this.deps.clock.now().toISOString();
+  }
+
+  async workers(state: GoalState): Promise<WorkerStatus[]> {
+    if (!this.probes) {
+      this.probes = [];
+      for (const id of state.workers) this.probes.push({ id, probe: await this.deps.adapterFor(id).probe() });
+    }
+    return this.probes;
+  }
+
+  async run(effect: Effect, state: GoalState): Promise<WalterEvent[]> {
+    switch (effect.kind) {
+      case 'invokeButler': return this.invokeButler(effect, state);
+      case 'askOwner': {
+        this.deps.store.writeQuestion(state.goalId, effect.question);
+        this.deps.out(renderQuestionCard(effect.question));
+        return [];
+      }
+      case 'startWorker': return this.startWorker(effect, state);
+      case 'steerWorker': return this.guard(state, async () => {
+        await this.handle?.steer(effect.message);
+        this.deps.out(`${tag(state.currentRun?.milestoneId ?? 'steer')}지시 전달: ${effect.message}`);
+      });
+      case 'stopWorker': return this.guard(state, async () => {
+        const handle = this.handle;
+        if (!handle) return;
+        await handle.stop(effect.reason);
+        this.absorb(handle);
+        this.saveTranscript(state.goalId, handle.runId);
+        this.deps.out(`${tag('stop')}수행원 중단 (${effect.reason}) · ${handle.runId}`);
+      });
+      case 'writeReport': {
+        const lines = this.deps.store.readEvents(state.goalId).lines;
+        this.deps.store.writeGoalFile(state.goalId, 'REPORT.md', renderReport(state, lines, effect.scope, this.profileAdded));
+        return [];
+      }
+      case 'updateProfile': {
+        this.profileAdded = this.deps.store.applyProfileAdditions(effect.additions);
+        this.deps.store.writeGoalFile(state.goalId, 'retro.md', renderRetroMd(state, this.profileAdded));
+        const skipped = effect.additions.length - this.profileAdded.length;
+        this.deps.out(`${butlerTag('retro')}프로파일 ${this.profileAdded.length}줄 추가${this.profileAdded.length > 0 ? ` (${this.profileAdded.map((a) => a.text).join(' / ')})` : ''}${skipped > 0 ? ` · 이미 있는 ${skipped}줄은 건너뜀` : ''} · 교훈 ${state.retro?.lessons.length ?? 0}개`);
+        return [];
+      }
+      case 'finish': {
+        const elapsed = hhmm(this.deps.clock.now().getTime() - Date.parse(state.startedAt));
+        if (effect.code === 0) this.deps.out(`${tag('done')}${elapsed} · ${state.reportPath}`);
+        else if (effect.code === 4) this.deps.out(`${tag('blocked')}${state.blockedReason ?? ''} · ${state.reportPath}`);
+        return [];
+      }
+    }
+  }
+
+  /** 수행원 관련 효과가 던진 예외는 조용히 삼키지 않고 WORKER_ERROR 이벤트로 바꾼다. */
+  private async guard(state: GoalState, action: () => Promise<void>): Promise<WalterEvent[]> {
+    try {
+      await action();
+      return [];
+    } catch (err) {
+      if (state.phase !== 'RUNNING') {
+        this.deps.out(`${tag('warn')}수행원 정리 중 오류: ${(err as Error).message}`);
+        return [];
+      }
+      return [{ type: 'WORKER_ERROR', at: this.now(), worker: state.currentRun?.worker ?? 'mock', detail: (err as Error).message }];
+    }
+  }
+
+  // ── 집사 호출 ──
+
+  private async context(effect: Extract<Effect, { kind: 'invokeButler' }>, state: GoalState): Promise<ButlerContext> {
+    const { store } = this.deps;
+    return {
+      purpose: effect.purpose,
+      state,
+      profile: maskSecrets(store.readProfile()),
+      recentRetros: effect.role === 'intent' ? store.recentRetros(state.goalId, 3).map(maskSecrets) : [],
+      workers: await this.workers(state),
+      repo: repoSnapshot(state.repoPath),
+      attachments: effect.role === 'intent' ? state.attachments.map((file) => this.attachment(state, file)) : [],
+      observation: effect.role === 'monitor' ? this.observation(state) : null,
+      facts: state.lastRun && state.lastResult ? this.facts(state, state.lastRun.runId, state.lastResult) : null,
+      digest: effect.role === 'retro' ? eventDigest(store.readEvents(state.goalId).lines) : [],
+    };
+  }
+
+  private attachment(state: GoalState, file: string): string {
+    const full = path.resolve(state.repoPath, file);
+    try {
+      return inlineFile(file, fs.readFileSync(full, 'utf8'));
+    } catch (err) {
+      return `### ${file}\n[읽을 수 없음: ${(err as Error).message}]`;
+    }
+  }
+
+  private async invokeButler(effect: Extract<Effect, { kind: 'invokeButler' }>, state: GoalState): Promise<WalterEvent[]> {
+    const def = BUTLERS[effect.role] as unknown as ButlerDef<unknown>;
+    const label = butlerTag(effect.role);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const ctx = await this.context(effect, state);
+        const consulted = await consult(this.deps.runner, def, ctx, this.deps.butlerTimeoutMs);
+        const report = def.enforce ? def.enforce(consulted.report, ctx) : consulted.report;
+        const payload = { role: effect.role, report } as ButlerReport;
+        if (payload.role === 'intent') this.deps.store.writeGoalFile(state.goalId, 'brief.md', renderBriefMd(payload.report));
+        if (payload.role === 'strategy') this.deps.store.writeGoalFile(state.goalId, 'plan.md', renderPlanMd(payload.report));
+        if (payload.role === 'monitor') {
+          this.monitorMark = this.lines.length;
+          this.commitsAtMonitor = this.commits;
+        }
+        // 7번 집사의 한 줄은 프로파일에 실제로 몇 줄이 들어갔는지 안 뒤(updateProfile)에 낸다
+        if (payload.role !== 'retro') this.deps.out(`${label}${def.summarize(report)}${consulted.repaired ? ' (출력 1회 복구)' : ''}`);
+        return [{ type: 'BUTLER_REPORTED', at: this.now(), purpose: effect.purpose, payload }];
+      } catch (err) {
+        const error = err as Error;
+        if (error instanceof ButlerTransportError && attempt < TRANSPORT_RETRIES) {
+          this.deps.out(`${label}전송 오류, 다시 부릅니다 (${attempt + 1}/${TRANSPORT_RETRIES}): ${error.message}`);
+          continue;
+        }
+        this.deps.out(`${label}실패: ${error.message}`);
+        return [{ type: 'BUTLER_FAILED', at: this.now(), role: effect.role, purpose: effect.purpose, error: error.message }];
+      }
+    }
+  }
+
+  // ── 수행원 ──
+
+  private async startWorker(effect: Extract<Effect, { kind: 'startWorker' }>, state: GoalState): Promise<WalterEvent[]> {
+    const milestone = state.plan?.milestones.find((m) => m.id === effect.milestoneId);
+    const runId = state.currentRun?.runId ?? effect.runId;
+    if (!milestone || !runId) throw new Error(`startWorker: 마일스톤 ${effect.milestoneId} 또는 실행 id가 상태에 없습니다`);
+    if (this.dryRun) {
+      this.deps.out(`${tag('dry-run')}여기서 멈춥니다. 다음에 할 일: ${milestone.id} "${milestone.title}" → 수행원 ${milestone.worker}`);
+      this.halted = 0;
+      return [];
+    }
+    const fail = (detail: string): WalterEvent[] => [{ type: 'WORKER_ERROR', at: this.now(), worker: milestone.worker, detail }];
+    try {
+      if (this.handle) await this.handle.stop('abort');
+      const adapter = this.deps.adapterFor(milestone.worker);
+      const probe = await adapter.probe();
+      if (!probe.available) return fail(probe.detail);
+      const order = composeOrder(state, milestone, effect.reason, runId, this.deps.store);
+      ensureDir(order.runDir);
+      atomicWrite(path.join(order.runDir, 'order.md'), `${order.prompt}\n`);
+      atomicWrite(path.join(order.runDir, 'base.txt'), `${isRepoRoot(state.workdir) ? headCommit(state.workdir) ?? '' : ''}\n`);
+      if (state.plan) this.deps.store.writeGoalFile(state.goalId, 'plan.md', renderPlanMd(state.plan));
+      this.handle = await adapter.start(order);
+      this.cursor = 0;
+      this.lines = [];
+      this.commits = 0;
+      this.files = 0;
+      this.monitorMark = 0;
+      this.commitsAtMonitor = 0;
+      this.lastPrinted = '';
+      this.deps.out(`${tag(milestone.id)}${REASON_LABEL[effect.reason]} · 수행원 ${milestone.worker} · 시도 ${state.attempt} · ${runId}`);
+      return [];
+    } catch (err) {
+      return fail((err as Error).message);
+    }
+  }
+
+  /** 수행원의 새 이벤트를 읽어 집계한다. WORKER_PROGRESS 이벤트의 재료. */
+  absorb(handle: WorkerHandle, state?: GoalState): { newCommits: number; filesTouched: number; newLines: number; errorSignature: string | null; errorRepeats: number } {
+    const fresh = handle.events(this.cursor);
+    this.cursor += fresh.length;
+    let commits = this.commits;
+    let files = this.files;
+    let newLines = 0;
+    for (const event of fresh) {
+      if (event.kind === 'progress') {
+        commits = event.commits;
+        files = event.filesTouched;
+      } else {
+        newLines += 1;
+        this.lines.push(renderWorkerEvent(event));
+      }
+    }
+    const newCommits = Math.max(0, commits - this.commits);
+    this.commits = commits;
+    this.files = files;
+    const repeat = latestErrorRepeat(this.lines);
+    this.lastErrorRepeats = repeat.repeats;
+    if (state?.currentRun) {
+      const line = `commits ${commits} · files ${files}`;
+      if (line !== this.lastPrinted) {
+        this.lastPrinted = line;
+        const elapsed = this.deps.clock.now().getTime() - Date.parse(state.runStartedAt ?? state.updatedAt);
+        this.deps.out(`${tag(state.currentRun.milestoneId)}RUNNING ${hhmm(elapsed)} · ${line}`);
+      }
+    }
+    return { newCommits, filesTouched: files, newLines, errorSignature: repeat.signature, errorRepeats: repeat.repeats };
+  }
+
+  saveTranscript(goalId: string, runId: string): void {
+    atomicWrite(path.join(this.deps.store.runDir(goalId, runId), 'transcript.log'), `${maskSecrets(this.lines.join('\n'))}\n`);
+  }
+
+  private observation(state: GoalState): RunObservation {
+    const started = Date.parse(state.runStartedAt ?? state.updatedAt);
+    return {
+      milestoneId: state.currentRun?.milestoneId ?? '',
+      elapsedMinutes: Math.round((this.deps.clock.now().getTime() - started) / 60000),
+      newCommits: Math.max(0, this.commits - this.commitsAtMonitor),
+      filesTouched: this.files,
+      errorRepeats: this.lastErrorRepeats,
+      stallCount: state.stallCount,
+      lines: tailClip(this.lines.slice(this.monitorMark).join('\n')),
+    };
+  }
+
+  /** 방금 끝난 실행의 사실. 파일에서 읽으므로 엔진을 다시 띄운 뒤에도 같다. */
+  facts(state: GoalState, runId: string, result: WorkerResult): EvidenceFacts {
+    const runDir = this.deps.store.runDir(state.goalId, runId);
+    const transcript = readText(path.join(runDir, 'transcript.log')) ?? readText(result.logPath) ?? '';
+    const logText = transcript.length > 512 * 1024 ? transcript.slice(-512 * 1024) : transcript;
+    const base = (readText(path.join(runDir, 'base.txt')) ?? '').trim() || null;
+    const checks = logText.split('\n').filter((line) => CHECK_LIKE.test(line)).slice(-40).join('\n');
+    return {
+      runId, exitCode: result.exitCode, aborted: result.aborted, durationMs: result.durationMs,
+      commits: result.commits, filesTouched: result.filesTouched,
+      finalMessage: maskSecrets(result.finalMessage),
+      logText,
+      logTail: tailClip(logText),
+      checks: tailClip(checks, 40),
+      diffStat: isRepoRoot(state.workdir) ? tailClip(diffStat(state.workdir, base), 60) : '',
+    };
+  }
+
+  async shutdown(): Promise<void> {
+    const handle = this.handle;
+    this.handle = null;
+    if (handle) await handle.stop('owner').catch(() => undefined);
+  }
+}

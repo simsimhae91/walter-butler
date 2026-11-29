@@ -1,0 +1,35 @@
+[
+  {
+    "emit": "m2 시작: todo.mjs와 README를 만든다 ({{reason}}, 시도 {{attempt}})"
+  },
+  {
+    "write": {
+      "path": "todo.mjs",
+      "content": "#!/usr/bin/env node\nimport { add, done, list } from './src/store.mjs';\n\nconst [command, ...rest] = process.argv.slice(2);\nif (command === 'add') {\n  const todo = add(rest.join(' '));\n  process.stdout.write(`추가: ${todo.id}. ${todo.text}\\n`);\n} else if (command === 'done') {\n  const todo = done(Number(rest[0]));\n  process.stdout.write(todo ? `완료: ${todo.id}. ${todo.text}\\n` : '그런 번호가 없습니다\\n');\n} else {\n  for (const todo of list()) process.stdout.write(`${todo.id}. [${todo.done ? 'x' : ' '}] ${todo.text}\\n`);\n}\n"
+    }
+  },
+  {
+    "write": {
+      "path": "README.md",
+      "content": "# todo\n\n```\nnode todo.mjs add 우유\nnode todo.mjs list\nnode todo.mjs done 1\n```\n"
+    }
+  },
+  {
+    "write": {
+      "path": "NOTES.md",
+      "content": "시도 {{attempt}} ({{reason}}): add → list 확인\n"
+    }
+  },
+  {
+    "commit": "feat: todo cli ({{reason}} {{attempt}})"
+  },
+  {
+    "emit": "검증: node todo.mjs add 우유 && node todo.mjs list → 1. [ ] 우유"
+  },
+  {
+    "emit": "검증: node --test → tests 2, pass 2, fail 0"
+  },
+  {
+    "exit": 0
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "ruling": "PROCEED_WITH_CHANGES",
+  "basis": "c2: 테스트 0개로도 통과하는 구멍을 막아야 한다. 계획을 다시 짤 만큼은 아니다.",
+  "changes": [
+    "node --test 출력에 tests 2 이상, fail 0이 찍혀야 완료로 본다",
+    "검증 명령의 출력을 최종 보고에 그대로 남긴다"
+  ],
+  "question": null,
+  "conflicts": [
+    {
+      "between": [
+        "redteam",
+        "strategy"
+      ],
+      "summary": "레드팀은 검증이 느슨하다고 보고, 계획은 그대로 진행하려 한다"
+    }
+  ]
+}

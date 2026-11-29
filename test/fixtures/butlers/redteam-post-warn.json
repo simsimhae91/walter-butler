@@ -1,0 +1,15 @@
+{
+  "verdict": "WARN",
+  "target": "post",
+  "findings": [
+    {
+      "id": "f1",
+      "severity": "medium",
+      "claim": "완료 보고에 c1 명령의 실행 출력이 없다",
+      "evidence": "실행 로그에 'node todo.mjs list' 출력 줄이 없음",
+      "ifIgnored": "문지기가 c1을 확인하지 못해 반려한다",
+      "fix": "node todo.mjs add 우유 && node todo.mjs list를 실행하고 출력을 보고에 남긴다"
+    }
+  ],
+  "summary": "코드는 있으나 c1의 증거가 없다."
+}

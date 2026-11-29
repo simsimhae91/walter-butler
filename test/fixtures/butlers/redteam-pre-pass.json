@@ -1,0 +1,6 @@
+{
+  "verdict": "PASS",
+  "target": "pre",
+  "findings": [],
+  "summary": "완료 기준 두 개 모두 명령으로 확인할 수 있고, 계획이 브리프 범위 안이다."
+}

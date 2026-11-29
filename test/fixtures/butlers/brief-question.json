@@ -1,0 +1,50 @@
+{
+  "goal": "할 일을 추가·목록·완료 처리하는 Node CLI(todo.mjs)를 만든다.",
+  "nonGoals": [
+    "웹 화면",
+    "계정·동기화",
+    "외부 패키지 설치"
+  ],
+  "doneCriteria": [
+    {
+      "id": "c1",
+      "statement": "`node todo.mjs add 우유` 뒤 `node todo.mjs list`에 '우유'가 나온다.",
+      "howToCheck": "node todo.mjs add 우유 && node todo.mjs list"
+    },
+    {
+      "id": "c2",
+      "statement": "`node --test`가 실패 없이 끝나고 테스트가 2개 이상이다.",
+      "howToCheck": "node --test"
+    }
+  ],
+  "constraints": [
+    "Node 내장 모듈만 쓴다",
+    "데이터는 작업 폴더의 todos.json에만 쓴다"
+  ],
+  "assumptions": [
+    "저장 형식은 JSON 파일 하나로 충분하다",
+    "명령은 add / list / done 세 개면 된다"
+  ],
+  "openQuestions": [
+    {
+      "question": "할 일 데이터를 어디에 저장할까요?",
+      "why": "저장 위치에 따라 m1의 저장소 계층이 달라집니다. 틀리면 m1을 다시 해야 합니다.",
+      "options": [
+        {
+          "label": "작업 폴더의 todos.json",
+          "consequence": "프로젝트마다 목록이 따로입니다. 구현이 가장 작습니다."
+        },
+        {
+          "label": "홈 폴더의 ~/.todos.json",
+          "consequence": "어디서 실행해도 같은 목록입니다. 작업 폴더 밖에 파일이 생깁니다."
+        }
+      ],
+      "defaultOptionId": "1",
+      "evidence": [
+        "요청에 저장 위치가 없음",
+        "프로파일에도 없음"
+      ]
+    }
+  ],
+  "ownerFacingSummary": "할 일 CLI를 Node 내장 모듈만으로 만듭니다.\n명령은 add / list / done 세 개, 저장은 todos.json 하나.\n끝났는지는 실제 명령 실행과 node --test로 확인합니다."
+}

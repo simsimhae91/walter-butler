@@ -1,0 +1,11 @@
+{
+  "profileAdditions": [
+    {
+      "section": "forbidden",
+      "text": "콘솔 로그를 남기지 않는다.",
+      "evidence": "주인 피드백: \"이건 빼줘: 콘솔 로그\""
+    }
+  ],
+  "lessons": [],
+  "nextTimeNotes": []
+}

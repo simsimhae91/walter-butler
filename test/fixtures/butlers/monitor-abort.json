@@ -1,0 +1,9 @@
+{
+  "action": "ABORT",
+  "reason": "여섯 번의 관찰 동안 새 커밋·파일·로그가 없다",
+  "evidence": [
+    "진전 없는 관찰 연속 6회",
+    "새 커밋 0개"
+  ],
+  "steerMessage": null
+}

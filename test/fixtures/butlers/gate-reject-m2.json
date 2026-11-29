@@ -1,0 +1,31 @@
+{
+  "verdict": "REJECT",
+  "milestoneId": "m2",
+  "checked": [
+    {
+      "criterionId": "m2.d1",
+      "met": true,
+      "evidence": "변경 파일 todo.mjs"
+    },
+    {
+      "criterionId": "m2.d2",
+      "met": true,
+      "evidence": "README.md"
+    },
+    {
+      "criterionId": "c1",
+      "met": false,
+      "evidence": "없음"
+    },
+    {
+      "criterionId": "c2",
+      "met": true,
+      "evidence": "실행 로그 `tests 2, pass 2, fail 0`"
+    }
+  ],
+  "missing": [
+    "c1 증거 없음: add 뒤 list 출력이 로그에 없다"
+  ],
+  "reworkOrder": "- todo.mjs: `node todo.mjs add 우유 && node todo.mjs list`를 실행하고 출력을 최종 보고에 남긴다",
+  "ownerSummary": ""
+}

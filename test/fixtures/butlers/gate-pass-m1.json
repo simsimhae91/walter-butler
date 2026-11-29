@@ -1,0 +1,19 @@
+{
+  "verdict": "PASS",
+  "milestoneId": "m1",
+  "checked": [
+    {
+      "criterionId": "m1.d1",
+      "met": true,
+      "evidence": "변경 파일 src/store.mjs에 add·list·done export"
+    },
+    {
+      "criterionId": "m1.d2",
+      "met": true,
+      "evidence": "test/store.test.mjs 추가, 실행 로그 `tests 2, pass 2, fail 0`"
+    }
+  ],
+  "missing": [],
+  "reworkOrder": null,
+  "ownerSummary": "저장소 계층(src/store.mjs)과 테스트 2개가 들어갔습니다.\n확인: node --test 2개 통과.\n남은 것: CLI 진입점(m2)."
+}

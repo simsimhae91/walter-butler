@@ -1,0 +1,15 @@
+{
+  "ruling": "PROCEED",
+  "basis": "c1·c2 충족에 지장이 없다. 지적은 근거가 약하다.",
+  "changes": [],
+  "question": null,
+  "conflicts": [
+    {
+      "between": [
+        "redteam",
+        "strategy"
+      ],
+      "summary": "레드팀은 검증이 느슨하다고 보고, 계획은 그대로 진행하려 한다"
+    }
+  ]
+}

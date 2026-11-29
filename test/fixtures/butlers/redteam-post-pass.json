@@ -1,0 +1,6 @@
+{
+  "verdict": "PASS",
+  "target": "post",
+  "findings": [],
+  "summary": "수행원 보고와 변경 파일·로그가 서로 맞는다."
+}

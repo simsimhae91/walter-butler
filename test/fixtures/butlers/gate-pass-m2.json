@@ -1,0 +1,29 @@
+{
+  "verdict": "PASS",
+  "milestoneId": "m2",
+  "checked": [
+    {
+      "criterionId": "m2.d1",
+      "met": true,
+      "evidence": "변경 파일 todo.mjs에 add·list·done 분기"
+    },
+    {
+      "criterionId": "m2.d2",
+      "met": true,
+      "evidence": "README.md에 사용법 세 줄"
+    },
+    {
+      "criterionId": "c1",
+      "met": true,
+      "evidence": "실행 로그 `1. [ ] 우유` (node todo.mjs add 우유 && node todo.mjs list)"
+    },
+    {
+      "criterionId": "c2",
+      "met": true,
+      "evidence": "실행 로그 `tests 2, pass 2, fail 0`"
+    }
+  ],
+  "missing": [],
+  "reworkOrder": null,
+  "ownerSummary": "할 일 CLI(todo.mjs)가 add / list / done으로 동작합니다.\n확인: add 뒤 list에 '우유' 출력, node --test 2개 통과.\n남은 것: 없음.\n주인이 정할 것: 없음."
+}

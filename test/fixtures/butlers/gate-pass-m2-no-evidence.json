@@ -1,0 +1,29 @@
+{
+  "verdict": "PASS",
+  "milestoneId": "m2",
+  "checked": [
+    {
+      "criterionId": "m2.d1",
+      "met": true,
+      "evidence": "변경 파일 todo.mjs"
+    },
+    {
+      "criterionId": "m2.d2",
+      "met": true,
+      "evidence": "README.md"
+    },
+    {
+      "criterionId": "c1",
+      "met": true,
+      "evidence": "없음"
+    },
+    {
+      "criterionId": "c2",
+      "met": true,
+      "evidence": "잘 동작하는 것으로 보인다"
+    }
+  ],
+  "missing": [],
+  "reworkOrder": null,
+  "ownerSummary": "다 되었습니다."
+}

@@ -1,0 +1,263 @@
+import * as path from 'node:path';
+import { resolveAdapter } from './adapters/index.js';
+import { fixturesDir } from './adapters/mock.js';
+import { Engine, exitCodeFor } from './orchestrator/engine.js';
+import type { EngineDeps } from './orchestrator/effects.js';
+import { butlerTag, renderQuestionCard, tag } from './report.js';
+import { MockButlerRunner, loadMockScenario } from './runners/mock.js';
+import type { ButlerRunner } from './runners/types.js';
+import { Store } from './store.js';
+import type {
+  ButlerBackend, EventLine, GoalState, Limits, OwnerQuestion, WalterConfig, WorkerAdapter, WorkerId,
+} from './types.js';
+import { excludeWalterDir, prepareWorkspace, repoSnapshot } from './util/diff.js';
+import { newGoalId } from './util/ids.js';
+import { RealClock, type Clock } from './util/time.js';
+
+export { Engine, exitCodeFor } from './orchestrator/engine.js';
+export { reduce, IllegalTransitionError } from './orchestrator/reducer.js';
+
+/** 사용법·입력 오류. CLI가 종료 코드 2로 바꾼다. */
+export class UsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UsageError';
+  }
+}
+
+export interface OrchestratorOptions {
+  repoPath: string;
+  clock?: Clock;
+  runner?: ButlerRunner;                          // 테스트가 MockButlerRunner를 꽂는다
+  adapterFor?: (id: WorkerId) => WorkerAdapter;   // 테스트가 mock 어댑터를 꽂는다
+  out?: (line: string) => void;
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface StartOptions {
+  workers?: WorkerId[];
+  backend?: ButlerBackend;
+  dryRun?: boolean;
+  maxHours?: number;
+  allowDirty?: boolean;
+  attach?: string[];
+  limits?: Partial<Limits>;
+}
+
+export interface Outcome { code: number; state: GoalState }
+
+const ALL_WORKERS: WorkerId[] = ['sz', 'claude', 'codex', 'mock'];
+const DEFAULT_WORKERS: WorkerId[] = ['sz', 'claude', 'codex'];
+
+/** start / resume / answer / steer / feedback. 엔진·어댑터·러너·저장소를 조립한다. */
+export class Orchestrator {
+  readonly store: Store;
+  readonly clock: Clock;
+  private readonly out: (line: string) => void;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly adapters = new Map<WorkerId, WorkerAdapter>();
+  private engine: Engine | null = null;
+
+  constructor(private readonly opts: OrchestratorOptions) {
+    this.store = new Store(path.resolve(opts.repoPath));
+    this.clock = opts.clock ?? new RealClock();
+    this.out = opts.out ?? ((line) => process.stdout.write(`${line}\n`));
+    this.env = opts.env ?? process.env;
+  }
+
+  private now(): string {
+    return this.clock.now().toISOString();
+  }
+
+  private adapterFor(id: WorkerId, config: WalterConfig, requested: WorkerId[]): WorkerAdapter {
+    let adapter = this.adapters.get(id);
+    if (!adapter) {
+      adapter = this.opts.adapterFor?.(id)
+        ?? resolveAdapter(id, { config, env: this.env, clock: this.clock, repoPath: this.store.repoPath, requested });
+      this.adapters.set(id, adapter);
+    }
+    return adapter;
+  }
+
+  private runnerFor(backend: ButlerBackend, goalId: string): ButlerRunner {
+    if (this.opts.runner) return this.opts.runner;
+    if (backend === 'mock') {
+      const scenario = this.env.WALTER_MOCK_SCENARIO ?? 'demo';
+      return new MockButlerRunner(loadMockScenario(scenario, fixturesDir()), this.store.goalFile(goalId, 'mock-cursor.json'));
+    }
+    throw new UsageError(`집사 백엔드 '${backend}'는 아직 연결되지 않았습니다`);
+  }
+
+  private build(state: GoalState | null, goalId: string, backend: ButlerBackend, workers: WorkerId[]): Engine {
+    const config = this.store.loadConfig();
+    const deps: EngineDeps = {
+      store: this.store,
+      runner: this.runnerFor(backend, goalId),
+      adapterFor: (id) => this.adapterFor(id, config, workers),
+      clock: this.clock,
+      out: this.out,
+      butlerTimeoutMs: config.butler.timeoutMs,
+    };
+    this.engine = new Engine(deps, state);
+    return this.engine;
+  }
+
+  /** 잠금을 쥐고 실행하고, 끝나면(예외 포함) 수행원을 정리하고 잠금을 푼다. */
+  private async locked<T>(goalId: string, action: () => Promise<T>): Promise<T> {
+    const release = this.store.lock(goalId, this.now());
+    try {
+      return await action();
+    } finally {
+      await this.engine?.effects.shutdown();
+      release();
+    }
+  }
+
+  private requireGoal(goalId?: string): string {
+    const id = goalId ?? this.store.activeGoalId();
+    if (!id) throw new UsageError(`목표가 없습니다 (${this.store.root}). 먼저 walter run "<요청>"`);
+    if (!this.store.loadSnapshot(id)) throw new UsageError(`목표 ${id}를 찾지 못했습니다 (${this.store.goalDir(id)})`);
+    return id;
+  }
+
+  private load(goalId: string): GoalState {
+    const state = this.store.loadSnapshot(goalId);
+    if (!state) throw new UsageError(`목표 ${goalId}의 상태를 읽을 수 없습니다`);
+    return state;
+  }
+
+  // ── 명령 ──
+
+  async start(request: string, o: StartOptions = {}): Promise<Outcome> {
+    if (!request.trim()) throw new UsageError('요청문이 비어 있습니다');
+    const workers = o.workers ?? DEFAULT_WORKERS;
+    for (const id of workers) if (!ALL_WORKERS.includes(id)) throw new UsageError(`모르는 수행원: ${id} (sz, claude, codex, mock 중에서)`);
+    this.store.init();
+    excludeWalterDir(this.store.repoPath);
+    const config = this.store.loadConfig();
+    const repo = repoSnapshot(this.store.repoPath);
+    if (repo.isGit && repo.dirty && !o.allowDirty) {
+      throw new UsageError('작업 트리에 커밋되지 않은 변경이 있습니다. 커밋하거나 stash한 뒤 다시 실행하세요. 그대로 진행하려면 --allow-dirty (커밋 안 된 변경은 walter 작업 브랜치에 포함되지 않습니다)');
+    }
+    const backend = o.backend ?? (workers.every((id) => id === 'mock') ? 'mock' : config.butler.backend);
+    const probes = [];
+    for (const id of workers) probes.push({ id, probe: await this.adapterFor(id, config, workers).probe() });
+    if (!probes.some((p) => p.probe.available)) {
+      throw new UsageError(`쓸 수 있는 수행원이 없습니다 — ${probes.map((p) => `${p.id}: ${p.probe.detail}`).join(' / ')}. walter doctor로 확인하세요`);
+    }
+    const at = this.clock.now();
+    const goalId = newGoalId(at);
+    const space = o.dryRun
+      ? { workdir: this.store.repoPath, branch: null as string | null, note: 'dry-run: 브랜치·worktree를 만들지 않음' }
+      : prepareWorkspace(this.store.repoPath, goalId);
+    const limits = this.store.limits({ ...(o.maxHours ? { maxWallClockMs: Math.round(o.maxHours * 3600000) } : {}), ...(o.limits ?? {}) });
+    return this.locked(goalId, async () => {
+      const where = space.branch ? `worktree ${path.relative(this.store.repoPath, space.workdir) || '.'} · branch ${space.branch}` : space.note;
+      this.out(`${tag('init')}goal ${goalId} · ${where}`);
+      const engine = this.build(null, goalId, backend, workers);
+      const code = await engine.run([{
+        type: 'GOAL_CREATED', at: at.toISOString(), goalId, request, repoPath: this.store.repoPath,
+        workdir: space.workdir, branch: space.branch, limits, workers, backend, dryRun: o.dryRun ?? false, attachments: o.attach ?? [],
+      }]);
+      return { code, state: engine.state as GoalState };
+    });
+  }
+
+  async resume(goalId?: string): Promise<Outcome> {
+    const id = this.requireGoal(goalId);
+    return this.locked(id, async () => {
+      const state = this.load(id);
+      if (state.phase === 'DONE') {
+        this.out(`${tag('done')}이미 끝난 목표입니다 · ${state.reportPath}`);
+        return { code: 0, state };
+      }
+      if (state.phase === 'AWAITING_OWNER') {
+        for (const question of this.openQuestions(state)) this.out(renderQuestionCard(question));
+        return { code: 3, state };
+      }
+      this.out(`${tag('resume')}goal ${id} · ${state.phase}에서 이어 갑니다`);
+      const engine = this.build(state, id, state.butlerBackend, state.workers);
+      const code = await engine.run([{ type: 'OWNER_RESUME', at: this.now() }]);
+      return { code, state: engine.state as GoalState };
+    });
+  }
+
+  openQuestions(state: GoalState): OwnerQuestion[] {
+    return [...(state.pendingQuestion ? [state.pendingQuestion] : []), ...state.questionQueue];
+  }
+
+  /** 질문 카드에 답을 적고 OWNER_ANSWERED를 남긴다. resume=true면 바로 이어서 실행한다. */
+  async answer(questionId: string, choiceId: string | null, note: string | null, o: { resume?: boolean; goalId?: string } = {}): Promise<Outcome> {
+    const id = o.goalId ?? this.store.listGoals().find((goal) => {
+      const snapshot = this.store.loadSnapshot(goal);
+      return snapshot ? this.openQuestions(snapshot).some((q) => q.id === questionId) : false;
+    });
+    if (!id) throw new UsageError(`열려 있는 질문이 아닙니다: ${questionId} (walter status로 확인)`);
+    return this.locked(id, async () => {
+      const state = this.load(id);
+      const question = this.openQuestions(state).find((q) => q.id === questionId);
+      if (state.phase !== 'AWAITING_OWNER' || !question) throw new UsageError(`열려 있는 질문이 아닙니다: ${questionId}`);
+      if (choiceId !== null && !question.options.some((option) => option.id === choiceId)) {
+        throw new UsageError(`질문 ${questionId}에 선택지 ${choiceId}가 없습니다 (${question.options.map((x) => x.id).join(', ')} 중에서)`);
+      }
+      const engineAuthored = question.options.some((option) => option.action !== undefined);
+      if (choiceId === null && engineAuthored && question.defaultOptionId === null) {
+        throw new UsageError(`이 질문은 선택이 필요합니다: walter approve ${questionId} --choose N`);
+      }
+      if (choiceId === null && note === null && question.defaultOptionId === null) {
+        throw new UsageError(`답이 비어 있습니다: --choose N 또는 --note "..."를 주세요`);
+      }
+      const chosen = choiceId ?? question.defaultOptionId;
+      this.store.answerQuestion(id, questionId, chosen, note);
+      const engine = this.build(state, id, state.butlerBackend, state.workers);
+      await engine.dispatch({ type: 'OWNER_ANSWERED', at: this.now(), questionId, choiceId: chosen, note }, !o.resume);
+      const after = engine.state as GoalState;
+      if (after.phase === 'AWAITING_OWNER') {
+        this.out(`답을 기록했습니다. 남은 질문 ${this.openQuestions(after).length}개: ${this.openQuestions(after).map((q) => q.id).join(', ')}`);
+        return { code: 3, state: after };
+      }
+      if (!o.resume) {
+        this.out(after.phase === 'BLOCKED' ? `답을 기록했습니다. 목표를 중단했습니다 · ${after.reportPath}` : '답을 기록했습니다. 이어서 실행하려면: walter resume');
+        return { code: after.phase === 'BLOCKED' ? 4 : 0, state: after };
+      }
+      const code = await engine.run();
+      return { code, state: engine.state as GoalState };
+    });
+  }
+
+  /** 실행 중인 목표에 주인 지시를 넣는다(다음 poll에 반영). 실행 중이 아니면 다음 RUNNING 때 반영된다. */
+  steer(text: string, o: { abort?: boolean; goalId?: string } = {}): GoalState {
+    if (!text.trim()) throw new UsageError('지시 문구가 비어 있습니다');
+    const id = this.requireGoal(o.goalId);
+    this.store.appendInbox(id, { at: this.now(), kind: o.abort ? 'abort' : 'steer', text });
+    const state = this.load(id);
+    this.out(state.phase === 'RUNNING'
+      ? `${o.abort ? '중단 요청' : '지시'}을 넣었습니다. 다음 관찰(${Math.round(state.limits.pollIntervalMs / 1000)}초 이내)에 반영됩니다.`
+      : `${o.abort ? '중단 요청' : '지시'}을 넣었습니다. 지금은 ${state.phase} 단계라, 수행원이 다시 돌 때 반영됩니다.`);
+    return state;
+  }
+
+  /** 끝난 목표에 피드백을 붙여 7번 집사를 다시 돌리고 프로파일을 갱신한다. */
+  async feedback(text: string, goalId?: string): Promise<Outcome> {
+    if (!text.trim()) throw new UsageError('피드백이 비어 있습니다');
+    const id = this.requireGoal(goalId);
+    return this.locked(id, async () => {
+      const state = this.load(id);
+      if (state.phase !== 'DONE') throw new UsageError(`피드백은 끝난 목표에만 붙일 수 있습니다 (지금 ${state.phase})`);
+      this.out(`${butlerTag('retro')}피드백 접수: ${text}`);
+      const engine = this.build(state, id, state.butlerBackend, state.workers);
+      const code = await engine.run([{ type: 'OWNER_FEEDBACK', at: this.now(), text }]);
+      return { code, state: engine.state as GoalState };
+    });
+  }
+
+  status(goalId?: string): { state: GoalState; lines: EventLine[] } {
+    const id = this.requireGoal(goalId);
+    return { state: this.load(id), lines: this.store.readEvents(id).lines };
+  }
+
+  /** SIGINT/SIGTERM에서 부른다: 띄워 둔 수행원을 남기지 않는다. */
+  async shutdown(): Promise<void> {
+    await this.engine?.effects.shutdown();
+  }
+}

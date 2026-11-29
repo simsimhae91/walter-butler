@@ -1,0 +1,26 @@
+[
+  {
+    "emit": "m1 시작: src/store.mjs와 테스트를 만든다"
+  },
+  {
+    "write": {
+      "path": "src/store.mjs",
+      "content": "import { existsSync, readFileSync, writeFileSync } from 'node:fs';\n\nconst FILE = new URL('../todos.json', import.meta.url);\n\nconst load = () => (existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : []);\nconst save = (todos) => writeFileSync(FILE, `${JSON.stringify(todos, null, 2)}\\n`);\n\nexport function add(text) {\n  const todos = load();\n  todos.push({ id: todos.length + 1, text, done: false });\n  save(todos);\n  return todos.at(-1);\n}\n\nexport function list() {\n  return load();\n}\n\nexport function done(id) {\n  const todos = load();\n  const todo = todos.find((t) => t.id === id);\n  if (!todo) return null;\n  todo.done = true;\n  save(todos);\n  return todo;\n}\n\nexport function reset() {\n  save([]);\n}\n"
+    }
+  },
+  {
+    "write": {
+      "path": "test/store.test.mjs",
+      "content": "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { add, done, list, reset } from '../src/store.mjs';\n\ntest('add 뒤 list에 나온다', () => {\n  reset();\n  add('우유');\n  assert.deepEqual(list().map((t) => t.text), ['우유']);\n});\n\ntest('done이 완료로 바꾼다', () => {\n  reset();\n  const todo = add('빨래');\n  assert.equal(done(todo.id).done, true);\n  reset();\n});\n"
+    }
+  },
+  {
+    "commit": "feat: todo store with tests"
+  },
+  {
+    "emit": "검증: node --test → tests 2, pass 2, fail 0"
+  },
+  {
+    "exit": 0
+  }
+]

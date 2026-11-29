@@ -1,0 +1,30 @@
+{
+  "milestones": [
+    {
+      "id": "m1",
+      "title": "저장소 계층과 테스트",
+      "worker": "mock",
+      "order": "src/store.mjs에 할 일 저장소를 만든다.\n- add(text), list(), done(id)를 export한다. 데이터는 작업 폴더의 todos.json에만 쓴다.\n- test/store.test.mjs에 node:test로 add→list, done 두 가지를 검증한다.\n- 검증: `node --test`를 실행하고 출력(tests / pass / fail 줄)을 최종 보고에 남긴다.\n- 멈출 조건: 테스트가 통과하면 커밋하고 멈춘다. 60분 안에 못 끝내면 멈추고 막힌 곳을 보고한다.\n다음은 하지 말 것: 웹 화면, 계정·동기화, 외부 패키지 설치.",
+      "doneWhen": [
+        "src/store.mjs가 add·list·done 함수를 내보낸다",
+        "node --test 출력에 tests 2 이상, fail 0이 찍힌다"
+      ],
+      "maxMinutes": 60,
+      "parallelGroup": null
+    },
+    {
+      "id": "m2",
+      "title": "CLI 진입점과 사용법",
+      "worker": "mock",
+      "order": "todo.mjs에 CLI 진입점을 만든다.\n- `node todo.mjs add <문구>`, `list`, `done <번호>`를 src/store.mjs에 연결한다.\n- README.md에 사용법 세 줄을 쓴다.\n- 검증: `node todo.mjs add 우유 && node todo.mjs list`와 `node --test`를 실행하고 출력을 최종 보고에 남긴다.\n- 멈출 조건: 두 검증이 통과하면 커밋하고 멈춘다. 60분 안에 못 끝내면 멈추고 막힌 곳을 보고한다.\n다음은 하지 말 것: 웹 화면, 계정·동기화, 외부 패키지 설치.",
+      "doneWhen": [
+        "todo.mjs가 add·list·done 명령을 받는다",
+        "README.md에 사용법이 있다"
+      ],
+      "maxMinutes": 60,
+      "parallelGroup": null
+    }
+  ],
+  "notes": "재계획: 레드팀 지적을 반영해 m1 완료 조건에 테스트 개수를 넣었다. 수행원은 mock 그대로.",
+  "rejectedWorkers": []
+}

@@ -1,0 +1,15 @@
+{
+  "ruling": "STOP",
+  "basis": "c1을 만족할 방법이 이 저장소에는 없다.",
+  "changes": [],
+  "question": null,
+  "conflicts": [
+    {
+      "between": [
+        "redteam",
+        "strategy"
+      ],
+      "summary": "레드팀은 검증이 느슨하다고 보고, 계획은 그대로 진행하려 한다"
+    }
+  ]
+}
